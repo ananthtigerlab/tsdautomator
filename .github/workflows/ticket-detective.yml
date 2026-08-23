@@ -56,11 +56,12 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
-          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1. For Phase 2's code investigation, the product codebase (tigerlab/InSurance) is checked out at ./InSurance — search there."
+          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1. For Phase 2's code investigation, the product codebase (tigerlab/InSurance) is checked out at ./InSurance — search there yourself directly using Read/Grep/Glob/Bash in this same turn. Do NOT delegate the investigation to a background or async subagent — this is a single non-interactive CI run with no follow-up turn, so any backgrounded work will never be awaited, read, or reported back. Complete all three phases (explain, investigate, create the Jira ticket) yourself before ending your turn."
           claude_args: |
             --mcp-config mcp-config.json
             --allowedTools "Read,Grep,Glob,Bash,mcp__Atlassian__createJiraIssue,mcp__Atlassian__addCommentToJiraIssue,mcp__Atlassian__getJiraIssue,mcp__Atlassian__searchJiraIssuesUsingJql"
-            --max-turns 25
+            --disallowedTools "Task"
+            --max-turns 40
 
       - name: Upload run artifacts (PDF + any output the skill produced)
         if: always()
