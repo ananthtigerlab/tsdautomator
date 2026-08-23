@@ -3,7 +3,7 @@
 # export that the Jira Automation rule generates) into tmp/tickets/<ISSUE_KEY>.pdf
 #
 # Required env vars: JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN, ISSUE_KEY
-set -euo pipefail
+set -uo pipefail
 
 : "${JIRA_BASE_URL:?missing}"
 : "${JIRA_EMAIL:?missing}"
@@ -13,19 +13,37 @@ set -euo pipefail
 mkdir -p tmp/tickets
 
 fetch_attachments() {
-  curl -sf \
+  local response http_code body
+  response=$(curl -s -w '\n%{http_code}' \
     -u "${JIRA_EMAIL}:${JIRA_API_TOKEN}" \
     -H "Accept: application/json" \
-    "${JIRA_BASE_URL%/}/rest/api/3/issue/${ISSUE_KEY}?fields=attachment"
+    "${JIRA_BASE_URL%/}/rest/api/3/issue/${ISSUE_KEY}?fields=attachment")
+  http_code=$(printf '%s' "$response" | tail -n1)
+  body=$(printf '%s' "$response" | sed '$d')
+
+  if [ "$http_code" != "200" ]; then
+    echo "ERROR: Jira returned HTTP ${http_code} when fetching ${ISSUE_KEY}" >&2
+    echo "Response body: ${body}" >&2
+    return 1
+  fi
+
+  printf '%s' "$body"
 }
 
 CONTENT_URL=""
 FILENAME=""
 
-# The "Create PDF from form" automation action can take a few seconds to
-# finish attaching the file, so retry a handful of times before giving up.
 for attempt in 1 2 3 4 5 6; do
-  ATTACH_JSON="$(fetch_attachments)"
+  if ! ATTACH_JSON="$(fetch_attachments)"; then
+    if [ "$attempt" -eq 6 ]; then
+      echo "ERROR: giving up after ${attempt} attempts to reach Jira for ${ISSUE_KEY}." >&2
+      exit 1
+    fi
+    echo "Retrying in 10s (attempt ${attempt}/6)..."
+    sleep 10
+    continue
+  fi
+
   CONTENT_URL="$(echo "$ATTACH_JSON" | jq -r '[.fields.attachment[] | select(.filename | test("\\.pdf$"; "i"))] | sort_by(.created) | last | .content // empty')"
   FILENAME="$(echo "$ATTACH_JSON" | jq -r '[.fields.attachment[] | select(.filename | test("\\.pdf$"; "i"))] | sort_by(.created) | last | .filename // empty')"
 
