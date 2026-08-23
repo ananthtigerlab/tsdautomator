@@ -46,7 +46,7 @@ jobs:
       - name: Run /ticket-detective on the downloaded PDF
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1."
           claude_args: |
             --mcp-config mcp-config.json
