@@ -1,0 +1,252 @@
+---
+name: ticket-detective
+description: Read a TigerLab support desk ticket, re-explain it in plain ADHD-friendly language, investigate the related code, and then auto-create a well-formatted ticket on the APS project board with the full diagnosis. Use this skill whenever the user mentions a support ticket, a ticket number, asks "what's this ticket about", "explain this bug", "what's happening with ticket X", "break down this issue for me", "help me understand this ticket", or anything involving reading and understanding a TigerLab / tigerlane support desk ticket. Also trigger when the user pastes a bug report, error log, or support description and wants it decoded or investigated. Even short requests like "check ticket 42" or "what's TL-15 about" should trigger this skill.
+---
+
+# Ticket Detective
+
+Turn confusing support tickets into something a human brain can actually process, dig into the code, and then auto-create a proper ticket on the APS project board with everything filled in.
+
+This skill has three phases. All three run automatically, back to back — no pausing for input. Read the ticket → explain it → investigate the code → create the APS ticket. One shot, done.
+
+---
+
+## Phase 1 — Read & Re-explain the Ticket
+
+The goal: take a support ticket and re-explain it in **one short paragraph** so the user instantly gets it.
+
+### How to get the ticket
+
+1. If the user gives a **card/ticket ID number**, use `tigerlane:get_card` to pull it. The comments matter — they're where the real story lives.
+2. If the user **pastes text** directly, use that.
+3. If the user uploads a **file** (screenshot, PDF, doc), read it from `/mnt/user-data/uploads/`.
+4. If the user says something vague like "check my tickets" or "what's open", use `tigerlane:find_tickets` to list them first, then ask which one to dig into.
+
+### How to re-explain it
+
+Write **one paragraph, max 4-5 sentences**. That's it. No headers, no emoji, no bullet points, no sections.
+
+Consolidate everything — who reported it, what they were doing, what went wrong, which environment, how urgent it feels, and what's still unclear — into one flowing paragraph that reads like a colleague giving you the 30-second version at your desk.
+
+If the ticket is simple, two sentences is fine. If it's confusing or contradictory, say so plainly: "This ticket is a bit messy but I think they mean..."
+
+Never invent details. If something is ambiguous, say it's ambiguous in the same paragraph.
+
+### Tone
+
+Write like a smart colleague explaining it to you over coffee. No formal report voice. No structure for structure's sake. Just tell the user what this ticket is about.
+
+---
+
+## Phase 2 — Investigate the Code (runs automatically)
+
+Right after Phase 1, jump straight into the code investigation. Don't ask the user if they want this — they do. The whole point is: read ticket → explain it → dig into the code → deliver the diagnosis, all in one shot.
+
+### Investigation rules
+
+- **Read only.** Never create, edit, or delete files. Use `view`, `bash_tool` (for grep/ripgrep/find), and `tool_search` to explore.
+- **Start broad, go narrow.** First understand the repo structure, then find the relevant area, then zoom into the suspect code.
+- **Follow the symptom.** The ticket describes a symptom. Search for the keywords, error messages, feature names, API endpoints, or UI labels mentioned in the ticket.
+- **Check for scoping.** Many codebases behave differently per tenant, environment, feature flag, or config. If this one does, identify which scope the ticket is about.
+
+### What to search for
+
+- Error messages or log strings from the ticket (grep for exact text)
+- Function/class/module names related to the feature
+- API routes or endpoint paths mentioned
+- Database table or column names if relevant
+- Config files, environment variables, feature flags
+- Recent git changes in the area (`git log --oneline -20 -- <path>`)
+
+### Output the diagnosis
+
+After investigating, write up your findings using this structure:
+
+**🔍 What I Found** — Plain-language summary of what the code does in the area the ticket is about. 2-3 sentences.
+
+**🎯 Most Likely Cause** — Your best guess at what's going wrong and why. Be honest about confidence level.
+
+**📂 Where to Look** — List the specific files and line ranges that are relevant, most-likely-cause first. One line per file explaining why it matters.
+
+**🏷️ Verdict:**
+- **Code bug** — genuine defect in the logic
+- **Config/data issue** — code is fine, something is misconfigured or data is wrong
+- **Works as designed** — the behavior is intentional, the reporter misunderstands
+- **Feature request** — they're asking for something new, not reporting a break
+- **Uncertain** — not enough info to call it; say what's missing
+
+**🔧 Suggested Next Steps** — What should a developer do next? Be specific: "add logging at line X to confirm Y", "check the value of Z in the config for tenant A", "reproduce with these exact steps". Keep it to 2-4 concrete actions.
+
+**❓ Questions That Would Help** — If you can't fully diagnose it, list the specific questions whose answers would crack it open.
+
+---
+
+## Phase 3 — Create a Jira Ticket on the APS Project (runs automatically)
+
+After Phase 1 and Phase 2 are done, automatically create a well-formatted Jira ticket on the **APS** project (Ananth Personal Space). No need to ask the user — just do it, then show them what you created.
+
+### Jira connection details
+
+- **cloudId**: `4c012607-aec9-4c27-a9d5-06a3e491d30e`
+- **projectKey**: `APS`
+- **Tool**: `Atlassian:createJiraIssue`
+- **contentFormat**: `markdown` (use markdown for the description — much easier to write than ADF)
+
+### Issue type and labels
+
+The APS project only has Task, Epic, and Subtask. So always create a **Task**, and use labels to classify:
+
+- If the **verdict is "code bug"** → `issueTypeName: "Task"`, label: `bug`
+- If the original ticket is a **question or general enquiry** → `issueTypeName: "Task"`, label: `enquiry`
+- If it's a **feature request or change request** → `issueTypeName: "Task"`, label: `change-request`
+- If it's a **config/data issue** → `issueTypeName: "Task"`, label: `config-fix`
+
+Set labels via `additional_fields`: `{"labels": ["bug"]}` (or whichever label applies).
+
+### Summary (title) format — Bug Tickets
+
+Write the title using this formula:
+**CLIENT + WHAT IS AFFECTED + WHAT IS WRONG + WHEN/CONDITION (if needed)**
+
+Rules:
+1. **Client name in ALL CAPS** — always start with the client name. Example: `VANBREDA`, `PURBECK`, `DUTOPIA`, `NACORA`
+2. **Short and direct** — ideally 5-10 words. Remove filler like "Issue with", "There is a problem where", "System has a bug where", "Unable to". Describe the failure directly.
+3. **Describe the actual problem, not the investigation** — focus on what is broken from the user's perspective. No debugging findings, assumptions, or technical implementation details in the title unless necessary to identify the bug.
+4. **Use clear failure terminology** — prefer: `NOT CREATED`, `NOT GENERATED`, `NOT REFLECTED`, `NOT UPDATED`, `NOT MATCHING`, `NOT RESPECTED`, `NOT DISPLAYED`, `MISSING`, `FAILED`, `EMPTY`, `IGNORES`, `RETURNS INCORRECT`, `REVERTS TO`
+5. **Include the trigger when it makes the bug clearer** — e.g. `after MTA`, `after reseller change`, `during renewal`, `after payment`, `during export`
+6. **If there are multiple symptoms, title the root/primary failure** — don't cram everything in. Document secondary symptoms in Current Behaviour.
+7. **Do not automatically use technical terms** — only when essential to identify the defect.
+8. **Do not describe the expected behaviour as the title** — describe the failure.
+
+Good examples:
+- `VANBREDA Transaction Details empty after MTA`
+- `VANBREDA Legal Representative Address not updated after MTA`
+- `PURBECK Renewal Invoice not generated after MTA`
+- `DUTOPIA Login page loads indefinitely`
+- `NACORA Shipment Export does not respect active table filters`
+- `VANBREDA Payment Log freezes page`
+- `PURBECK Broker Commission not regenerated after reseller change`
+
+The title should allow someone to understand what is broken without reading the description, while remaining short enough to scan quickly in Jira.
+
+### Summary (title) format — Enquiry and Change Request Tickets
+
+- Enquiries: `[ENQ] CLIENT Short description of the question`
+- Change requests: `[CR] CLIENT Short description of what's requested`
+
+### Description template
+
+Write the description in **markdown** format (`contentFormat: "markdown"`). Use this exact structure. Use "TBC" for anything you genuinely don't know — never skip a section.
+
+**CRITICAL SEPARATION RULE:** Keep these sections strictly separate:
+- Current Behaviour = **FACT** (what is wrong)
+- Background / Context = **CONTEXT** (what do I need to know about the situation)
+- Expected Behaviour = **REQUIREMENT** (what should happen)
+- Debugging = **INVESTIGATION** (what we discovered about why it happens)
+
+Never mix code findings, root causes, or technical explanations into Current Behaviour, Background / Context, or Expected Behaviour. Those belong ONLY in Debugging.
+
+```
+## Environment
+**Environment:** [which environments are affected — e.g. UAT, PROD, HOTFIX, or "all"]
+**Module:** [name of the module/feature area from Phase 2]
+
+## Background / Context
+[Explain the relevant circumstances so the reader understands the situation. Keep it short. Answer: "Is there anything I need to know before understanding this bug?" Do NOT put investigation findings or suspected root causes here.]
+
+Formula: This issue was observed [when/where/under what circumstances]. [Relevant context or previous change, if known].
+
+Example: The issue is observed for Nacora users logging in via SSO in Production. The issue is not reproducible in UAT.
+
+## Current Behaviour
+[Describe only what is happening now and what is wrong. Write only the observed problem. Do NOT explain why it happens or what should happen.]
+
+Formula: When [action/condition], the system [actual result].
+
+Example: When a user logs in via SSO, only the user's first name is displayed. The last name is not shown.
+
+## Steps to Reproduce
+1. [Step 1]
+2. [Step 2]
+3. [Step 3]
+
+## Expected Behaviour
+[State what the system should do instead. Write the desired result clearly and objectively.]
+
+Formula: The system should [expected result].
+
+Example: The user's full name, including both first name and last name, should be displayed after SSO login.
+
+## Test Cases
+- **UAT:** 
+- **HOTFIX:** 
+- **PROD:**
+
+## Debugging
+1. **Investigation & Findings:** [Summary of what Phase 2 found — files, code paths, root cause hypothesis]
+2. **Timeline:** [When the issue was reported, any known dates from comments]
+3. **Suspected Cause:** [The root-cause hypothesis from Phase 2's verdict]
+```
+
+### For question/enquiry tickets
+
+When the original ticket is a question (not a bug), adapt the template:
+
+- **Current Behaviour** becomes: "User asked: [their question, written clearly]"
+- **Expected Behaviour** becomes: "Answer provided: [your clear, well-formatted answer to their question]"
+- **Steps to Reproduce** becomes: "How to verify the answer" or steps the user can follow
+- **Debugging** section still gets filled with your investigation findings, because the question might reveal a gap in docs or UX
+
+### Creating the ticket
+
+Do NOT wait for user confirmation. Just create it immediately.
+
+1. Use `Atlassian:createJiraIssue` with:
+   - `cloudId`: `4c012607-aec9-4c27-a9d5-06a3e491d30e`
+   - `projectKey`: `APS`
+   - `issueTypeName`: `Task`
+   - `summary`: the title in the format above
+   - `description`: the markdown template filled in
+   - `contentFormat`: `markdown`
+   - `additional_fields`: `{"labels": ["bug"]}` (or the relevant label)
+
+2. After creation, grab the issue key from the response (e.g. `APS-42`).
+
+### Add a comment with the raw Phase 1 & Phase 2 output
+
+Immediately after creating the ticket, use `Atlassian:addCommentToJiraIssue` to post a comment on the same issue. This comment is the raw reference material — everything you produced in Phase 1 and Phase 2, dumped into the ticket so anyone reading it later has full context.
+
+Use `contentFormat: "markdown"` and format the comment like this:
+
+```
+# 🔍 AI Investigation Report
+
+---
+
+## Phase 1 — Ticket Breakdown
+
+[Paste the entire Phase 1 output here: the one-liner, the story, the actual problem, the classification, and the unclear bits]
+
+---
+
+## Phase 2 — Code Investigation
+
+[Paste the entire Phase 2 output here: what you found, most likely cause, where to look, verdict, suggested next steps, and any remaining questions]
+```
+
+Use `Atlassian:addCommentToJiraIssue` with:
+- `cloudId`: `4c012607-aec9-4c27-a9d5-06a3e491d30e`
+- `issueIdOrKey`: the issue key from step 1 (e.g. `APS-42`)
+- `commentBody`: the markdown comment above
+- `contentFormat`: `markdown`
+
+After both the ticket and comment are created, tell the user: "Created APS ticket: [issue key] — [title], with full investigation notes in the comments."
+
+---
+
+## General principles
+
+- If the ticket references other tickets, don't go down a rabbit hole chasing them unless the user asks. Mention they exist and move on.
+- If comments on the ticket contain the resolution or more context, weave that into your explanation.
+- If you genuinely can't figure out what the ticket is about, say so. "I've read this three times and I think they mean X, but honestly it could also be Y" is a perfectly good answer.
+- Respect the user's ADHD: front-load the important stuff, use visual markers (emoji headers), keep paragraphs short, and never bury the point at the end of a long paragraph.

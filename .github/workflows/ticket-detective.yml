@@ -1,0 +1,45 @@
+name: Ticket Detective
+
+# Fired remotely by a Jira Automation rule (see README-jira-automation.md) via
+# a repository_dispatch call, only for TSD tickets whose Organizations field
+# is "NacoraHub Embedded Cargo". Jira sends the issue key as client_payload.
+on:
+  repository_dispatch:
+    types: [jira-ticket-created]
+
+jobs:
+  run-ticket-detective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repo (brings in .claude/skills/ticket-detective)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Download the submitted form PDF from Jira
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          ISSUE_KEY: ${{ github.event.client_payload.issueKey }}
+        run: bash scripts/fetch_ticket_pdf.sh
+
+      - name: Run /ticket-detective on the downloaded PDF
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf"
+          claude_args: |
+            --max-turns 15
+
+      - name: Upload run artifacts (PDF + any output the skill produced)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ticket-detective-${{ github.event.client_payload.issueKey }}
+          path: tmp/tickets/
+          retention-days: 30
