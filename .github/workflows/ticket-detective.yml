@@ -12,9 +12,17 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Checkout repo (brings in .claude/skills/ticket-detective)
+      - name: Checkout automation repo (brings in .claude/skills/ticket-detective)
         uses: actions/checkout@v6
         with:
+          fetch-depth: 1
+
+      - name: Checkout product codebase (tigerlab/InSurance)
+        uses: actions/checkout@v6
+        with:
+          repository: tigerlab/InSurance
+          token: ${{ secrets.PRODUCT_REPO_PAT }}
+          path: InSurance
           fetch-depth: 1
 
       - name: Download the submitted form PDF from Jira
@@ -47,7 +55,8 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1."
+          show_full_output: true
+          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1. For Phase 2's code investigation, the product codebase (tigerlab/InSurance) is checked out at ./InSurance — search there."
           claude_args: |
             --mcp-config mcp-config.json
             --allowedTools "Read,Grep,Glob,Bash,mcp__Atlassian__createJiraIssue,mcp__Atlassian__addCommentToJiraIssue,mcp__Atlassian__getJiraIssue,mcp__Atlassian__searchJiraIssuesUsingJql"
