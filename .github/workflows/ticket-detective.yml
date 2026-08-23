@@ -1,5 +1,8 @@
 name: Ticket Detective
 
+# Fired remotely by a Jira Automation rule (see README-setup.md) via a
+# repository_dispatch call, only for TSD tickets whose Organizations field
+# is "NacoraHub Embedded Cargo". Jira sends the issue key as client_payload.
 on:
   repository_dispatch:
     types: [jira-ticket-created]
@@ -10,14 +13,13 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
     steps:
-      - name: Checkout automation repo (brings in .claude/skills/ticket-detective)
+      - name: Checkout automation repo (brings in .claude/skills/ticket-detective and scripts)
         uses: actions/checkout@v6
         with:
           fetch-depth: 1
 
-      - name: Checkout product codebase (tigerlab/InSurance)
+      - name: Checkout product repo (InSurance) for code investigation
         uses: actions/checkout@v6
         with:
           repository: tigerlab/InSurance
@@ -33,33 +35,45 @@ jobs:
           ISSUE_KEY: ${{ github.event.client_payload.issueKey }}
         run: bash scripts/fetch_ticket_pdf.sh
 
-      - name: Configure Atlassian MCP access for this run
-        env:
-          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
-          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
-        run: |
-          AUTH=$(printf '%s:%s' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | base64 -w0)
-          cat > mcp-config.json <<CONF
-          {
-            "mcpServers": {
-              "Atlassian": {
-                "type": "http",
-                "url": "https://mcp.atlassian.com/v1/mcp",
-                "headers": { "Authorization": "Basic ${AUTH}" }
-              }
-            }
-          }
-          CONF
+      - name: Make helper scripts executable
+        run: chmod +x scripts/fetch_ticket_pdf.sh scripts/create_jira_ticket.py
 
       - name: Run /ticket-detective on the downloaded PDF
         uses: anthropics/claude-code-action@v1
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
-          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1. For Phase 2's code investigation, the product codebase (tigerlab/InSurance) is checked out at ./InSurance — search there yourself directly using Read/Grep/Glob/Bash in this same turn. Do NOT delegate the investigation to a background or async subagent — this is a single non-interactive CI run with no follow-up turn, so any backgrounded work will never be awaited, read, or reported back. Complete all three phases (explain, investigate, create the Jira ticket) yourself before ending your turn."
+          prompt: |
+            /ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf
+
+            Environment notes for this run (GitHub Actions, non-interactive, single turn-block):
+
+            - The product codebase is checked out at ./InSurance — investigate there for Phase 2.
+            - Do NOT use the Task/Agent tool or spawn any background/async subagent for any part
+              of this run — there is no later turn in this environment to come back and collect
+              results from, so a delegated background subagent's output would be lost. Do all
+              investigation and writing directly, yourself, in this same run.
+            - Atlassian's MCP tools are NOT available in this environment. For Phase 3, instead
+              of Atlassian:createJiraIssue / Atlassian:addCommentToJiraIssue, do this:
+                1. Write the full ticket write-up as markdown to /tmp/aps_description.md
+                2. Run (via Bash):
+                   python3 scripts/create_jira_ticket.py create --project APS --issuetype Task \
+                     --summary "<one-line summary>" --description-file /tmp/aps_description.md \
+                     --output /tmp/aps_issue_key.txt
+                3. Read the created issue key back from /tmp/aps_issue_key.txt
+                4. Write a short comment (referencing the original
+                   ${{ github.event.client_payload.issueKey }} ticket) to /tmp/aps_comment.md,
+                   then run:
+                   python3 scripts/create_jira_ticket.py comment --issue <APS-KEY> \
+                     --body-file /tmp/aps_comment.md
+              JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are already set as environment
+              variables for this step — the script reads them itself, do not print their values.
           claude_args: |
-            --mcp-config mcp-config.json
-            --allowedTools "Read,Grep,Glob,Bash,mcp__Atlassian__createJiraIssue,mcp__Atlassian__addCommentToJiraIssue,mcp__Atlassian__getJiraIssue,mcp__Atlassian__searchJiraIssuesUsingJql"
+            --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
             --max-turns 40
 
