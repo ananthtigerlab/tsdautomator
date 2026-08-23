@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      id-token: write
     steps:
       - name: Checkout automation repo (brings in .claude/skills/ticket-detective and scripts)
         uses: actions/checkout@v6
