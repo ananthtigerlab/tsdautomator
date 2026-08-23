@@ -1,8 +1,5 @@
 name: Ticket Detective
 
-# Fired remotely by a Jira Automation rule (see README-jira-automation.md) via
-# a repository_dispatch call, only for TSD tickets whose Organizations field
-# is "NacoraHub Embedded Cargo". Jira sends the issue key as client_payload.
 on:
   repository_dispatch:
     types: [jira-ticket-created]
@@ -28,13 +25,33 @@ jobs:
           ISSUE_KEY: ${{ github.event.client_payload.issueKey }}
         run: bash scripts/fetch_ticket_pdf.sh
 
+      - name: Configure Atlassian MCP access for this run
+        env:
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: |
+          AUTH=$(printf '%s:%s' "$JIRA_EMAIL" "$JIRA_API_TOKEN" | base64 -w0)
+          cat > mcp-config.json <<CONF
+          {
+            "mcpServers": {
+              "Atlassian": {
+                "type": "http",
+                "url": "https://mcp.atlassian.com/v1/mcp",
+                "headers": { "Authorization": "Basic ${AUTH}" }
+              }
+            }
+          }
+          CONF
+
       - name: Run /ticket-detective on the downloaded PDF
         uses: anthropics/claude-code-action@v1
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf"
+          prompt: "/ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf — this PDF is the submitted request form for Jira ticket ${{ github.event.client_payload.issueKey }} on tigerlab's TSD service desk. Treat it as the uploaded ticket file for Phase 1."
           claude_args: |
-            --max-turns 15
+            --mcp-config mcp-config.json
+            --allowedTools "Read,Grep,Glob,Bash,mcp__Atlassian__createJiraIssue,mcp__Atlassian__addCommentToJiraIssue,mcp__Atlassian__getJiraIssue,mcp__Atlassian__searchJiraIssuesUsingJql"
+            --max-turns 25
 
       - name: Upload run artifacts (PDF + any output the skill produced)
         if: always()
