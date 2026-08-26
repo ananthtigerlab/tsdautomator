@@ -25,6 +25,7 @@ jobs:
         with:
           repository: tigerlab/InSurance
           token: ${{ secrets.PRODUCT_REPO_PAT }}
+          ref: nacora-release/v7.6.0
           path: InSurance
           fetch-depth: 1
 
