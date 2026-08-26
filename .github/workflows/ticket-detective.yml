@@ -25,9 +25,35 @@ jobs:
         with:
           repository: tigerlab/InSurance
           token: ${{ secrets.PRODUCT_REPO_PAT }}
-          ref: nacora-release/v7.6.0
+          # nacora-uat is a movable tag maintained by whoever cuts Nacora deploys —
+          # it always points at whatever's currently in Nacora's UAT environment,
+          # which is where Service Desk tickets are reported from. This is
+          # intentionally NOT a version-numbered branch like nacora-release/v7.6.0:
+          # those are long-lived per-client tracks (nacora never merges to master),
+          # and a version-pinned ref rots the moment the next release branch opens.
+          # If a ticket turns out not to reproduce on UAT, manually re-run this
+          # job after temporarily changing this to nacora-hotfix (or nacora-prod
+          # as a last resort).
+          ref: nacora-uat
           path: InSurance
           fetch-depth: 1
+
+      - name: Verify Nacora client code is present on the checked-out ref
+        working-directory: InSurance
+        run: |
+          if [ ! -d "src/clients/nacora" ]; then
+            echo "::error::src/clients/nacora is missing on ref 'nacora-uat' (resolved to $(git rev-parse --short HEAD)). Refusing to run the investigation — Claude would silently produce a non-Nacora write-up, exactly like it did on 'master' before this check existed."
+            echo "Branch/ref info:"
+            git branch --show-current || true
+            git log -1 --oneline
+            echo "Top-level src/clients/ entries on this ref:"
+            git ls-tree --name-only HEAD src/clients/ | head -30
+            exit 1
+          fi
+          echo "OK: src/clients/nacora present at $(git rev-parse --short HEAD)"
+          if ! ls frontend/apps/ | grep -q "^nacora-"; then
+            echo "::warning::No frontend/apps/nacora-* directory found on this ref — the write-up may miss the UI side of the investigation."
+          fi
 
       - name: Download the submitted form PDF from Jira
         env:
