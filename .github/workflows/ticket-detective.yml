@@ -4,11 +4,16 @@ name: Ticket Detective + Bug Repro
 # repository_dispatch call, only for TSD tickets whose Organizations field
 # is "NacoraHub Embedded Cargo". Jira sends the issue key as client_payload.
 #
-# Chain: ticket-detective analyses the PDF + code, creates an APS ticket,
-# writes its key to /tmp/aps_issue_key.txt; the same Claude run then invokes
-# /bug-repro against that key to walk the reproduction on a deployed
-# environment and post a REPRODUCED / NOT_REPRODUCED / BLOCKED verdict back
-# on the APS ticket.
+# Chain (two separate steps, same job, same runner):
+#   Phase A — /ticket-detective analyses the PDF + code, creates an APS
+#             ticket via the direct Jira REST script, writes the new key
+#             to /tmp/aps_issue_key.txt.
+#   Phase B — /bug-repro reads that key, walks the reproduction on the
+#             deployed environment (HOTFIX by default for APS tickets), and
+#             posts a REPRODUCED / NOT_REPRODUCED / BLOCKED verdict back
+#             on the APS ticket. Skipped if Phase A errored.
+# Both phases show up as distinct step lines in the GitHub Actions UI so
+# you can tell at a glance whether the diagnosis or the browser walk broke.
 on:
   repository_dispatch:
     types: [jira-ticket-created]
@@ -101,38 +106,25 @@ jobs:
         # installer is what's used to grab a headless build on Linux runners.
         run: npx --yes playwright install --with-deps chromium
 
-      - name: Run /ticket-detective then chain /bug-repro on the new APS ticket
+      # Phase A and Phase B are split into two distinct Claude Code steps so
+      # the GitHub Actions UI shows a separate line for each — you can tell at
+      # a glance whether the diagnosis or the browser walk failed, and each
+      # phase gets its own turn budget so a runaway Phase A can't eat Phase B's
+      # headroom. They still run in the same job on the same runner instance,
+      # so the /tmp/aps_issue_key.txt handoff Phase A writes is still readable
+      # by Phase B without any actions/upload-artifact plumbing between them.
+      - name: 'Phase A: /ticket-detective (create APS ticket)'
         uses: anthropics/claude-code-action@v1
         env:
-          # Jira REST (shared by both skills)
+          # Jira REST — the only env vars Phase A needs. NACORA_* and CI are
+          # scoped to Phase B where they matter.
           JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
           JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
-          # Nacora backoffice logins — env_auth.py reads these first before
-          # the OS keyring, so /bug-repro can log into UAT / HOTFIX headlessly.
-          # Add these as repo secrets — see README-setup.md.
-          NACORA_UAT_USER: ${{ secrets.NACORA_UAT_USER }}
-          NACORA_UAT_PASS: ${{ secrets.NACORA_UAT_PASS }}
-          NACORA_HOTFIX_USER: ${{ secrets.NACORA_HOTFIX_USER }}
-          NACORA_HOTFIX_PASS: ${{ secrets.NACORA_HOTFIX_PASS }}
-          # CI signal read by local_form.is_ci() to refuse every interactive
-          # credential-setup path. GITHUB_ACTIONS is set automatically by
-          # the runner too; this is belt-and-braces so a self-hosted runner
-          # or docker-in-docker context still gets the fail-fast behaviour.
-          CI: "true"
-          # Passed to the Claude prompt so it can reference the source TSD key
-          # from either step without duplicating the github.event expression.
-          SOURCE_TSD_KEY: ${{ github.event.client_payload.issueKey }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
           prompt: |
-            You will run two skills back to back in this single turn:
-              (1) /ticket-detective on the downloaded TSD PDF to create an APS ticket
-              (2) /bug-repro on the newly created APS ticket to walk the reproduction
-
-            === PHASE A: /ticket-detective ===
-
             /ticket-detective tmp/tickets/${{ github.event.client_payload.issueKey }}.pdf
 
             Environment notes (GitHub Actions, non-interactive, single turn-block):
@@ -158,10 +150,47 @@ jobs:
               JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are already set as environment
               variables for this step — the script reads them itself, do not print their values.
 
-            === PHASE B: /bug-repro on the new APS ticket ===
+            IMPORTANT: /tmp/aps_issue_key.txt is consumed by the next step (Phase B: /bug-repro)
+            running on the same runner. If you skip writing that file, the next step will fail.
+          claude_args: |
+            --allowedTools "Read,Write,Grep,Glob,Bash"
+            --disallowedTools "Task"
+            --max-turns 200
 
-            After Phase A finishes and /tmp/aps_issue_key.txt contains the new APS key,
-            immediately invoke:
+      - name: 'Phase B: /bug-repro (walk the reproduction)'
+        # if: success() is the default; making it explicit so future readers see
+        # the intent — skip the browser walk when Phase A crashed so we don't
+        # burn tokens trying to reproduce a bug against an APS ticket that may
+        # not have been created cleanly.
+        if: success()
+        uses: anthropics/claude-code-action@v1
+        env:
+          # Jira REST — /bug-repro needs it to post the verdict comment back.
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          # Nacora backoffice logins — env_auth.py reads these first before
+          # the OS keyring, so /bug-repro can log into UAT / HOTFIX headlessly.
+          NACORA_UAT_USER: ${{ secrets.NACORA_UAT_USER }}
+          NACORA_UAT_PASS: ${{ secrets.NACORA_UAT_PASS }}
+          NACORA_HOTFIX_USER: ${{ secrets.NACORA_HOTFIX_USER }}
+          NACORA_HOTFIX_PASS: ${{ secrets.NACORA_HOTFIX_PASS }}
+          # CI signal read by local_form.is_ci() to refuse every interactive
+          # credential-setup path. GITHUB_ACTIONS is set automatically by
+          # the runner too; this is belt-and-braces so a self-hosted runner
+          # or docker-in-docker context still gets the fail-fast behaviour.
+          CI: "true"
+          # Available if the prompt needs to reference the source TSD ticket
+          # (e.g. cross-linking back on failure).
+          SOURCE_TSD_KEY: ${{ github.event.client_payload.issueKey }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: true
+          prompt: |
+            Phase A (the previous step) has already run /ticket-detective and
+            created a new APS ticket. Its key is on disk at /tmp/aps_issue_key.txt.
+
+            Invoke /bug-repro against that key:
 
               /bug-repro $(cat /tmp/aps_issue_key.txt)
 
@@ -180,14 +209,17 @@ jobs:
                 so the upload-artifact step at the end of the job can collect them.
 
             Important for /bug-repro in CI:
-              - The APS ticket you just created should already have concrete Steps
-                to Reproduce because /ticket-detective's diagnosis includes them.
-                Do NOT try to synthesise from a linked PR — there won't be one yet.
+              - The APS ticket you were just handed should already have concrete
+                Steps to Reproduce because /ticket-detective's diagnosis includes
+                them. Do NOT try to synthesise from a linked PR — there won't be
+                one yet.
               - If /bug-repro reports BLOCKED, pass --confirm-blocked; a BLOCKED
                 verdict on a fresh APS ticket is worth posting so the dev sees
                 why the walk could not finish (env down, missing screen, etc.).
               - Do NOT invoke any --setup-* subcommand on the preflight gate —
                 they will refuse to run in CI.
+              - Do NOT use the Task/Agent tool or spawn any background/async
+                subagent — no later turn is coming to collect a delegated result.
 
             Post the /bug-repro comment even if the bug does not reproduce; a
             NOT_REPRODUCED result on a just-created APS ticket is a useful signal
@@ -196,7 +228,7 @@ jobs:
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
-            --max-turns 150
+            --max-turns 200
 
       - name: Upload run artifacts (PDF, screenshots, video walkthroughs)
         if: always()
