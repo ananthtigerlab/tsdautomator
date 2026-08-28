@@ -196,7 +196,7 @@ jobs:
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
-            --max-turns 80
+            --max-turns 150
 
       - name: Upload run artifacts (PDF, screenshots, video walkthroughs)
         if: always()
