@@ -147,45 +147,40 @@ Write the description in **markdown** format (`contentFormat: "markdown"`). Use 
 Never mix code findings, root causes, or technical explanations into Current Behaviour, Background / Context, or Expected Behaviour. Those belong ONLY in Debugging.
 
 ```
-## Environment
-**Environment:** [which environments are affected — e.g. UAT, PROD, HOTFIX, or "all"]
-**Module:** [name of the module/feature area from Phase 2]
+**Environment:** [keep this empty]
+**Module:** [name of the module/feature that is affected found from Phase 2 — generally one or two words, no code references]
 
 ## Background / Context
-[Explain the relevant circumstances so the reader understands the situation. Keep it short. Answer: "Is there anything I need to know before understanding this bug?" Do NOT put investigation findings or suspected root causes here.]
+- [Explain in bullet points the relevant circumstances so the reader understands the situation. Keep it short. Answer: "Is there anything I need to know before understanding this bug?" Do NOT put investigation findings or suspected root causes here.]
 
 Formula: This issue was observed [when/where/under what circumstances]. [Relevant context or previous change, if known].
 
-Example: The issue is observed for Nacora users logging in via SSO in Production. The issue is not reproducible in UAT.
-
 ## Current Behaviour
-[Describe only what is happening now and what is wrong. Write only the observed problem. Do NOT explain why it happens or what should happen.]
+- [Describe in bullet points only what is happening now and what is wrong. Write only the observed problem. Do NOT explain why it happens or what should happen. Do not reference any code here — this section is solely describing the alleged issue.]
 
 Formula: When [action/condition], the system [actual result].
-
 Example: When a user logs in via SSO, only the user's first name is displayed. The last name is not shown.
 
 ## Steps to Reproduce
-1. [Step 1]
-2. [Step 2]
-3. [Step 3]
+Give the exact steps that were mentioned in the ticket data. If the ticket does not provide steps, analyse the issue fully and figure out the reproduction steps yourself. Make sure the steps are generalised. Mark each step with its source in brackets.
+1. [Step 1] (from ticket) or (assumption)
+2. [Step 2] (from ticket) or (assumption)
+3. [Step 3] (from ticket) or (assumption)
 
 ## Expected Behaviour
-[State what the system should do instead. Write the desired result clearly and objectively.]
+- [State in bullet points what the system should do instead. Write the desired result clearly and objectively. Do not reference any code here — this section is solely describing the expected outcome.]
 
 Formula: The system should [expected result].
-
 Example: The user's full name, including both first name and last name, should be displayed after SSO login.
 
 ## Test Cases
-- **UAT:** 
-- **HOTFIX:** 
-- **PROD:**
+- **UAT:** [keep this empty]
+- **HOTFIX:** [keep this empty]
+- **PROD:** [mention the exact data that was affected — since the ticket is always raised on production, state the specific data here. If no specific data was mentioned in the ticket, state: "No specific data was mentioned in the ticket."]
 
 ## Debugging
-1. **Investigation & Findings:** [Summary of what Phase 2 found — files, code paths, root cause hypothesis]
-2. **Timeline:** [When the issue was reported, any known dates from comments]
-3. **Suspected Cause:** [The root-cause hypothesis from Phase 2's verdict]
+1. **Investigation & Findings:**
+[Paste the entire Phase 2 output here]
 ```
 
 ### For question/enquiry tickets
