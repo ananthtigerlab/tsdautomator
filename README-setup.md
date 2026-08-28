@@ -129,3 +129,92 @@ Then create a real test ticket in TSD with Organizations set to
   its findings (rather than just leaving output in the Actions log), say so
   — that needs the Atlassian MCP or Jira REST API wired into the skill's
   allowed tools, which I can add.
+
+---
+
+# Adding the `/bug-repro` chain (Phase B)
+
+`/bug-repro` runs as the second half of the same workflow: once
+`/ticket-detective` has finished analysing the TSD PDF and created an APS
+ticket, the same Claude Code turn immediately walks the reproduction steps
+against a live environment (HOTFIX for APS tickets by default), records a
+video walkthrough, captures per-step screenshots, and posts a
+REPRODUCED / NOT_REPRODUCED / BLOCKED verdict as a comment on the new APS
+ticket.
+
+The skill lives at `.claude/skills/bug-repro/` and is invoked automatically
+by the extended `ticket-detective.yml` workflow — no separate workflow
+file, no separate Jira Automation rule.
+
+## New repo secrets
+
+In addition to the ones for `/ticket-detective`, add these four to
+**Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `NACORA_UAT_USER` | Nacora backoffice test-account email for UAT (e.g. `support-titans@tigerlab.com`) |
+| `NACORA_UAT_PASS` | its password |
+| `NACORA_HOTFIX_USER` | Nacora backoffice test-account email for HOTFIX (e.g. `support@tigerlab.com`) |
+| `NACORA_HOTFIX_PASS` | its password |
+
+`/bug-repro` reads these from the workflow's `env:` block — no OS keyring
+is available on a fresh GitHub runner, so credentials must live in secrets.
+
+If you also want to reproduce against NUAT one day, add
+`NACORA_NUAT_USER` / `NACORA_NUAT_PASS` and reference them in the
+workflow's env block.
+
+## Runner deps installed automatically
+
+The workflow adds three install steps before the Claude Code action:
+
+1. `ffmpeg` — video compression fallback when a walk-through WebM exceeds
+   Jira's 10 MB attachment cap.
+2. `agent-browser@0.35.1` (via npm) — the CLI that drives the reproduction
+   walk. Same tool used locally on Ananth's Mac; installed here on the
+   runner because there is no shared `~/.claude/plugins/` folder.
+3. Chromium via `npx playwright install --with-deps chromium` — the
+   headless browser agent-browser drives under the hood.
+
+Total added runtime: ~2–3 minutes on cold runs, 30–60 seconds when the
+runner's tool cache has these installs from a previous run.
+
+## What the chained prompt does
+
+The Claude Code step's prompt now has two phases:
+
+- **Phase A** — original `/ticket-detective` behaviour: analyse the PDF,
+  investigate the InSurance codebase, create the APS ticket, write the key
+  to `/tmp/aps_issue_key.txt`.
+- **Phase B** — new: `/bug-repro $(cat /tmp/aps_issue_key.txt)` runs
+  against the just-created APS key. The skill detects `CI=true`, picks
+  HOTFIX for APS tickets, uses `NACORA_HOTFIX_USER/PASS` for login, and
+  posts its verdict comment on the APS ticket.
+
+Both phases run in one Claude Code invocation (one turn-block), so the
+same session that authored the APS ticket immediately verifies it.
+
+## Artifacts
+
+The workflow now uploads `tasks/` (in addition to `tmp/tickets/`) as
+artifacts, so `/bug-repro`'s screenshots + WebM walkthrough come off the
+runner and are attached to the workflow run. The artifact name is
+`run-<TSD_KEY>`; expand it in the Actions UI to browse per-step evidence.
+
+## Timeout
+
+Raised from 30 to 60 minutes to accommodate the browser walk + video
+encoding + attachment upload chain. Most runs finish inside 20–30 minutes.
+
+## Turning `/bug-repro` off for a single run
+
+If you need `/ticket-detective` to run but skip `/bug-repro` (env down,
+maintenance window, ...):
+
+1. Comment out the "Install ffmpeg" / "Install agent-browser" / "Install
+   Chromium" steps in the workflow, and
+2. Delete the Phase B block from the prompt.
+
+A cleaner approach is a `SKIP_BUG_REPRO` workflow input; add one if this
+becomes a common need.

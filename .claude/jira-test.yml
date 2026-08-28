@@ -1,0 +1,26 @@
+# Shared config for /bug-repro (and /jira-test if it's ever added).
+# Committed to the repo because these are the Nacora backoffice URLs used
+# by every workflow run — not secrets, just endpoints. Machine-local secrets
+# (env logins, Jira REST token) live in the workflow's env block, sourced
+# from repo secrets.
+#
+# Keys:
+#   browser_tool           - the CLI that drives the browser
+#   environments.<env>.url - base URL per named env; --env picks one
+#   confirmed_hosts        - hosts we've already validated as non-prod;
+#                            keeps the preflight from re-asking every run
+
+browser_tool: agent-browser
+
+environments:
+  uat:
+    url: "https://nacora-bo.i2go.io"
+  hotfix:
+    url: "https://nacora-bo-hotfix.i2go.io"
+  nuat:
+    url: "https://nacora-bo-nuat.i2go.io"
+
+confirmed_hosts:
+  - nacora-bo.i2go.io
+  - nacora-bo-hotfix.i2go.io
+  - nacora-bo-nuat.i2go.io
