@@ -19,7 +19,7 @@ The goal: take a support ticket and re-explain it in **one short paragraph** so 
 
 The skill accepts input from **any of these sources** — pick the branch that matches what the user (or the workflow) gave you. All branches converge on the same Phase 2 / Phase 3 output.
 
-1. **Tigerlane card ID / key** — use the `tigerlane` MCP tools (e.g. `tigerlane:get_card`, `tigerlane:find_cards`). The comments matter — that is where the real story lives.
+1. **Tigerlane card ID / key** — use the `tigerlane` MCP tools: `tigerlane:find_cards` (or `find_tickets` on a desk) to locate, then `tigerlane:get_card { card_id }` to read the full card **including all comments, checklists, attachment metadata and recent history in one call**. Use `tigerlane:get_card_images` when you actually need to see pasted screenshots or diagrams (attachments are listed by name only in `get_card`). The comments matter — that is where the real story lives.
 2. **Jira ticket key** (e.g. `TSD-1234`, `APS-42`) — use the Atlassian MCP (`Atlassian:getJiraIssue`) or the `jira` CLI. Read description + all comments.
 3. **Pasted text** — use it directly.
 4. **File path** to a **PDF** — the Jira TSD pipeline writes the submitted-form PDF to `tmp/tickets/<KEY>.pdf`. Read the PDF with the Read tool.

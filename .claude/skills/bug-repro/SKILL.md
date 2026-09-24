@@ -256,12 +256,12 @@ repro instructions are often scattered across all three.
 
 When `--source tigerlane` is set (or the batch is entirely tigerlane keys), read the card via one of:
 
-- **Tigerlane MCP** (interactive sessions): `tigerlane:get_card { key: "TSD-1234" }` for the card, `tigerlane:get_comments { card_id: <id> }` for the full comment thread, `tigerlane:get_attachments` for the attachment list. Prefer this in normal Claude Code / Claude.ai runs.
-- **REST fallback** (CI or when the MCP is not connected): `GET {TIGERLANE_API_URL}/cards/?key=TSD-1234` to resolve the id, then `GET /cards/<id>/` and `GET /cards/<id>/comments/`. Auth is `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
+- **Tigerlane MCP** (interactive sessions): `tigerlane:find_cards { query: "TSD-1234" }` (or `key`-filtered) to resolve the card id, then `tigerlane:get_card { card_id }` — that single call returns fields, **all comments**, checklists, attachments (metadata) and recent history. Use `tigerlane:get_card_images { card_id }` to actually read image content (pasted screenshots, diagrams). Prefer this in normal Claude Code / Claude.ai runs.
+- **REST fallback** (CI or when the MCP is not connected): `GET {TIGERLANE_API_URL}/cards/?key=TSD-1234` to resolve the id, then `GET /cards/<id>/` (comments are embedded). Auth is `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
 
 Everything downstream (synthesis, plan.md, walking, capturing) is identical to a Jira ticket. Only the source of the description + comments changes.
 
-**Posting the verdict.** In Step 4 the verdict is posted **back to the same tigerlane card as an internal note** (so it stays staff-only), not to Jira. Use `tigerlane:add_comment { card_id, body, internal: true }` when the MCP is connected, or `POST {TIGERLANE_API_URL}/cards/<id>/comments/` with `{ "body": "...", "internal": true }` in CI. The renderer builds the same ADF-shaped body (headline + evidence expands + screenshots); tigerlane's rich text accepts a subset — plain markdown + inline images uploaded via `POST /attachments/` render correctly.
+**Posting the verdict.** In Step 4 the verdict is posted **back to the same tigerlane card as an internal note** (staff-only), not to Jira. Use `tigerlane:manage_comment { action: "post", card_id, body, body_format: "markdown", internal: true }` when the MCP is connected, or `POST {TIGERLANE_API_URL}/cards/<id>/comments/` with `{ "body": "...", "internal": true }` in CI. Screenshots and inline images upload via `tigerlane:attach_file` (MCP) or `POST /attachments/` (REST) and are then referenced by their download URL in the comment body. The renderer produces the same headline + per-step expands + evidence; tigerlane accepts markdown directly (`body_format: "markdown"`), so no ADF conversion is needed.
 
 The safety refusals still apply: `NOT_REPRODUCED` over a `REPRODUCED` section is refused, `BLOCKED` needs `--confirm-blocked`.
 
