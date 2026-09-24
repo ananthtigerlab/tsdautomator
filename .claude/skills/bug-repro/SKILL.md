@@ -17,8 +17,11 @@ Postman machinery are all identical — only the reporting orientation changes.
 Where `/jira-test` asks *"did each acceptance criterion pass?"*, this asks
 *"does the bug reproduce?"*.
 
-**Input:** One or more Jira ticket IDs, space-separated (e.g. `TS-78` or
-`TS-78 TS-80 TS-82`).
+**Input:** One or more ticket / card IDs, space-separated. Either shape works:
+- **Jira keys** (default): `TS-78` or `TS-78 TS-80 TS-82` — read via Atlassian MCP / `jira` CLI, posted back to Jira.
+- **Tigerlane keys**: pass `--source tigerlane` and a tigerlane card key like `TSD-1234` — read via the `tigerlane` MCP (`get_card`, `get_comments`) or via REST with `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN`, and post the verdict back to the same card as an internal note. If a key's prefix belongs to both boards, `--source` is the tiebreaker.
+
+The Steps 1–4 flow (extract → walk → capture → report) is source-agnostic. Only the *read the ticket* and *post the comment* endpoints differ by source; the poster picks the right one from `--source`.
 
 **Output:** Per ticket — a Jira comment with a REPRODUCED / NOT_REPRODUCED /
 BLOCKED verdict, the numbered test case that was walked, expected vs observed
@@ -248,6 +251,21 @@ be two implementations drifting apart.
 This is the central difference from `/jira-test`. Read the **whole** ticket —
 description, every comment, and every attachment — because a bug ticket's real
 repro instructions are often scattered across all three.
+
+### Source: tigerlane
+
+When `--source tigerlane` is set (or the batch is entirely tigerlane keys), read the card via one of:
+
+- **Tigerlane MCP** (interactive sessions): `tigerlane:get_card { key: "TSD-1234" }` for the card, `tigerlane:get_comments { card_id: <id> }` for the full comment thread, `tigerlane:get_attachments` for the attachment list. Prefer this in normal Claude Code / Claude.ai runs.
+- **REST fallback** (CI or when the MCP is not connected): `GET {TIGERLANE_API_URL}/cards/?key=TSD-1234` to resolve the id, then `GET /cards/<id>/` and `GET /cards/<id>/comments/`. Auth is `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
+
+Everything downstream (synthesis, plan.md, walking, capturing) is identical to a Jira ticket. Only the source of the description + comments changes.
+
+**Posting the verdict.** In Step 4 the verdict is posted **back to the same tigerlane card as an internal note** (so it stays staff-only), not to Jira. Use `tigerlane:add_comment { card_id, body, internal: true }` when the MCP is connected, or `POST {TIGERLANE_API_URL}/cards/<id>/comments/` with `{ "body": "...", "internal": true }` in CI. The renderer builds the same ADF-shaped body (headline + evidence expands + screenshots); tigerlane's rich text accepts a subset — plain markdown + inline images uploaded via `POST /attachments/` render correctly.
+
+The safety refusals still apply: `NOT_REPRODUCED` over a `REPRODUCED` section is refused, `BLOCKED` needs `--confirm-blocked`.
+
+### Source: jira (default)
 
 ### Pick the extraction mode from the ticket prefix
 

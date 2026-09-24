@@ -1,0 +1,13 @@
+name = "tigerlane-github-relay"
+main = "worker.js"
+compatibility_date = "2026-01-15"
+
+# Non-secret bindings — override with `wrangler.toml` env sections if you want per-env values.
+[vars]
+GITHUB_REPO = "tigerlab/tsdautomator"
+GITHUB_EVENT_TYPE = "tigerlane-ticket-created"
+ONLY_ON_CREATE = "1"
+
+# Secrets (set with `wrangler secret put <NAME>`), do NOT put values here:
+#   TIGERLANE_WEBHOOK_SECRET
+#   GITHUB_TOKEN

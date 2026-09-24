@@ -1,0 +1,181 @@
+name: Tigerlane Ticket Detective + Bug Repro
+
+# Fired remotely by the Cloudflare Worker relay in scripts/tigerlane_relay/
+# whenever a new card is created on a tigerlane board that has a webhook
+# pointed at the Worker. See README-setup.md ("tigerlane pipeline") for the
+# end-to-end wiring — this file is only the CI half.
+#
+# Payload shape (from the Worker, mirroring what tigerlane sent):
+#   client_payload.cardId          — numeric tigerlane card id (canonical)
+#   client_payload.cardKey         — human key like TSD-1234
+#   client_payload.cardUrl         — deep-link back to the card in tigerlane
+#   client_payload.boardShortCode  — the board's short_code
+#   client_payload.sourceEvent     — always "card.created" today
+#
+# Chain (two Claude Code steps in the same job, same runner):
+#   Phase A — /ticket-detective reads the tigerlane card JSON + product code,
+#             creates an APS Jira ticket, writes the new key to
+#             /tmp/aps_issue_key.txt.
+#   Phase B — /bug-repro walks the reproduction on hotfix (APS default) and
+#             posts a REPRODUCED / NOT_REPRODUCED / BLOCKED verdict on the APS
+#             ticket. Skipped if Phase A errored.
+on:
+  repository_dispatch:
+    types: [tigerlane-ticket-created]
+
+jobs:
+  run-ticket-detective:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout automation repo
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Checkout product repo (InSurance) for code investigation
+        uses: actions/checkout@v6
+        with:
+          repository: tigerlab/InSurance
+          token: ${{ secrets.PRODUCT_REPO_PAT }}
+          # See the Jira workflow for the rationale — nacora-prod is the
+          # movable tag pointing at whatever is live in Nacora production, which
+          # is where clients report issues from.
+          ref: nacora-prod
+          path: InSurance
+          fetch-depth: 1
+
+      - name: Verify Nacora client code is present on the checked-out ref
+        working-directory: InSurance
+        run: |
+          if [ ! -d "src/clients/nacora" ]; then
+            echo "::error::src/clients/nacora is missing on ref 'nacora-prod' (resolved to $(git rev-parse --short HEAD))."
+            exit 1
+          fi
+          echo "OK: src/clients/nacora present at $(git rev-parse --short HEAD)"
+
+      - name: Fetch the tigerlane card + comments + attachments
+        id: fetch_card
+        env:
+          TIGERLANE_API_URL: ${{ secrets.TIGERLANE_API_URL }}
+          TIGERLANE_SERVICE_TOKEN: ${{ secrets.TIGERLANE_SERVICE_TOKEN }}
+          CARD_ID: ${{ github.event.client_payload.cardId }}
+        run: python3 scripts/fetch_tigerlane_card.py
+
+      - name: Make helper scripts executable
+        run: |
+          chmod +x scripts/fetch_ticket_pdf.sh scripts/create_jira_ticket.py scripts/fetch_tigerlane_card.py
+          chmod +x .claude/skills/bug-repro/scripts/*.py
+
+      - name: Install ffmpeg (video compression fallback for /bug-repro)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Set up Node for agent-browser
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install agent-browser
+        run: npm install -g agent-browser@0.35.1
+
+      - name: Install Chromium for agent-browser
+        run: npx --yes playwright install --with-deps chromium
+
+      - name: 'Phase A: /ticket-detective (create APS ticket)'
+        uses: anthropics/claude-code-action@v1
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          # Available if the skill wants to link the created APS ticket back to
+          # the source tigerlane card (URL is a first-class field on the card).
+          TIGERLANE_SOURCE_URL: ${{ github.event.client_payload.cardUrl }}
+          TIGERLANE_SOURCE_KEY: ${{ github.event.client_payload.cardKey }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: true
+          prompt: |
+            /ticket-detective tmp/tickets/${{ steps.fetch_card.outputs.card_key }}.json
+
+            Environment notes (GitHub Actions, non-interactive, single turn-block):
+
+            - The input file is a tigerlane card bundle (JSON), NOT a PDF. Shape:
+                { "source": "tigerlane",
+                  "card":     { id, key, title, description_html|description,
+                                priority, ticket_type, labels, attachments, ... },
+                  "comments": [ { id, author, body_html|body, internal, created_at, ... } ] }
+              Read `card` for the ticket body, walk `comments` in chronological order
+              for updates, and treat any attachments under
+              tmp/tickets/${{ steps.fetch_card.outputs.card_key }}-attachments/ as
+              context. Read the JSON with Bash+jq or Read — it is plain text.
+            - The product codebase is checked out at ./InSurance — investigate there for Phase 2.
+            - Do NOT use the Task/Agent tool or spawn any background/async subagent.
+            - Atlassian's MCP tools are NOT available in this environment. For Phase 3, do this:
+                1. Write the full ticket write-up as markdown to /tmp/aps_description.md
+                2. Include a "Source" line at the top of the description linking back to
+                   the tigerlane card:
+                     **Source (tigerlane):** [${{ github.event.client_payload.cardKey }}](${{ github.event.client_payload.cardUrl }})
+                3. Run (via Bash):
+                   python3 scripts/create_jira_ticket.py create --project APS --issuetype Task \
+                     --summary "<one-line summary>" --description-file /tmp/aps_description.md \
+                     --output /tmp/aps_issue_key.txt
+                4. Write a short comment (referencing the source tigerlane card key) to
+                   /tmp/aps_comment.md, then run:
+                   python3 scripts/create_jira_ticket.py comment --issue <APS-KEY> \
+                     --body-file /tmp/aps_comment.md
+              JIRA_BASE_URL, JIRA_EMAIL and JIRA_API_TOKEN are already set as environment
+              variables for this step — the script reads them itself, do not print values.
+
+            IMPORTANT: /tmp/aps_issue_key.txt is consumed by the next step (Phase B).
+          claude_args: |
+            --allowedTools "Read,Write,Grep,Glob,Bash"
+            --disallowedTools "Task"
+            --max-turns 200
+
+      - name: 'Phase B: /bug-repro (walk the reproduction)'
+        if: success()
+        uses: anthropics/claude-code-action@v1
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          NACORA_UAT_USER: ${{ secrets.NACORA_UAT_USER }}
+          NACORA_UAT_PASS: ${{ secrets.NACORA_UAT_PASS }}
+          NACORA_HOTFIX_USER: ${{ secrets.NACORA_HOTFIX_USER }}
+          NACORA_HOTFIX_PASS: ${{ secrets.NACORA_HOTFIX_PASS }}
+          CI: "true"
+          SOURCE_TIGERLANE_KEY: ${{ github.event.client_payload.cardKey }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          show_full_output: true
+          prompt: |
+            Phase A has created an APS ticket. Its key is on disk at /tmp/aps_issue_key.txt.
+
+            Invoke /bug-repro against that key:
+
+              /bug-repro $(cat /tmp/aps_issue_key.txt)
+
+            Same CI conventions as the Jira pipeline:
+              - Auto-detect APS ticket → default environment is HOTFIX.
+              - Auto-detect CI via CI env var → read credentials from env vars, not keyring.
+              - Do NOT use Task/Agent or interactive setup subcommands.
+              - Post the verdict comment on the APS ticket even on NOT_REPRODUCED.
+          claude_args: |
+            --allowedTools "Read,Write,Grep,Glob,Bash"
+            --disallowedTools "Task"
+            --max-turns 200
+
+      - name: Upload run artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tigerlane-${{ github.event.client_payload.cardKey }}
+          path: |
+            tmp/tickets/
+            tasks/
+          retention-days: 30

@@ -17,10 +17,25 @@ The goal: take a support ticket and re-explain it in **one short paragraph** so 
 
 ### How to get the ticket
 
-1. If the user gives a **card/ticket ID number**, use `tigerlane:get_card` to pull it. The comments matter — they're where the real story lives.
-2. If the user **pastes text** directly, use that.
-3. If the user uploads a **file** (screenshot, PDF, doc), read it from `/mnt/user-data/uploads/`.
-4. If the user says something vague like "check my tickets" or "what's open", use `tigerlane:find_tickets` to list them first, then ask which one to dig into.
+The skill accepts input from **any of these sources** — pick the branch that matches what the user (or the workflow) gave you. All branches converge on the same Phase 2 / Phase 3 output.
+
+1. **Tigerlane card ID / key** — use the `tigerlane` MCP tools (e.g. `tigerlane:get_card`, `tigerlane:find_cards`). The comments matter — that is where the real story lives.
+2. **Jira ticket key** (e.g. `TSD-1234`, `APS-42`) — use the Atlassian MCP (`Atlassian:getJiraIssue`) or the `jira` CLI. Read description + all comments.
+3. **Pasted text** — use it directly.
+4. **File path** to a **PDF** — the Jira TSD pipeline writes the submitted-form PDF to `tmp/tickets/<KEY>.pdf`. Read the PDF with the Read tool.
+5. **File path** to a **JSON bundle** (`.json`) — the tigerlane pipeline writes the fetched card to `tmp/tickets/<CARD-KEY>.json`. Shape:
+   ```
+   { "source": "tigerlane",
+     "card":     { "id", "key", "title", "description_html"|"description",
+                    "priority", "ticket_type", "labels", "attachments", ... },
+     "comments": [ { "id", "author", "body_html"|"body", "internal",
+                     "created_at", ... }, ... ] }
+   ```
+   Read the JSON with `Bash` + `jq` or the Read tool. Walk `comments` in chronological order. If any attachments were downloaded, they will be under `tmp/tickets/<CARD-KEY>-attachments/`.
+6. **Uploaded file** (screenshot, PDF, doc) — read from `/mnt/user-data/uploads/`.
+7. **Vague ask** ("check my tickets", "what's open") — pick the source the user obviously means (tigerlane if they've been using tigerlane, Jira otherwise), list with `tigerlane:find_cards` / `Atlassian:searchJiraIssuesUsingJql`, then ask which one.
+
+**Source-agnostic from here on.** Phase 2 (code investigation) and Phase 3 (create an APS Jira ticket) run the same way regardless of where the input came from. When the source is tigerlane, include the source card key + URL as a "Source (tigerlane)" line at the top of the APS description so the diagnosis stays linked back to where the customer reported it.
 
 ### How to re-explain it
 
