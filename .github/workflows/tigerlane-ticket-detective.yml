@@ -114,68 +114,78 @@ jobs:
             - TIGERLANE_API_URL, TIGERLANE_SERVICE_TOKEN and TIGERLANE_CARD_ID are already
               set as environment variables — do not print their values.
 
+            IMPORTANT: All notes MUST be posted as HTML (body_format: "html"), NOT
+            markdown. Tigerlane's markdown API only renders emphasis and lists — headings,
+            tables, code blocks, and dividers are lost. Write the note as proper HTML so
+            tigerlane renders it exactly as intended.
+
             POST TWO internal notes (not one) on the source tigerlane card:
 
             NOTE 1 — Bug Ticket Content (the original ticket reformatted):
-              Write this to /tmp/ticket_content.md then post it. This note contains the
+              Write this to /tmp/ticket_content.html then post it. This note contains the
               FULL content of the support ticket so engineers can read it without leaving
-              tigerlane. Include:
-              - The card title
-              - The full description (cleaned up, formatted as readable markdown)
-              - All relevant comments (chronological, with author and date)
-              - Any attachment references
-              - Priority, labels, ticket type if present
-              Format it under a heading like:
-                # 🎫 Bug Ticket: [CARD-KEY] — [title]
+              tigerlane. Include: card title, full description, all relevant comments
+              (chronological, with author and date), attachment references, priority,
+              labels, ticket type. Use this HTML structure:
+
+                <h1>🎫 Bug Ticket: [CARD-KEY] — [title]</h1>
+                <p><strong>Priority:</strong> [priority] | <strong>Type:</strong> [type] | <strong>Labels:</strong> [labels]</p>
+                <p><strong>Reporter:</strong> [author] | <strong>Created:</strong> [date]</p>
+                <hr>
+                <h2>Description</h2>
+                <p><strong>Actual Behaviour:</strong> [text]</p>
+                <p><strong>Expected Behaviour:</strong> [text]</p>
+                <table><tr><th>Field</th><th>Value</th></tr>
+                <tr><td>Affected Module</td><td>[value]</td></tr>
+                <tr><td>Environment</td><td>[value]</td></tr>
+                <tr><td>First observed</td><td>[value]</td></tr>
+                <tr><td>Reproducible?</td><td>[value]</td></tr></table>
+                <hr>
+                <h2>Comments</h2>
+                <p><strong>[author]</strong> — [date]: [comment text]</p>
 
             NOTE 2 — AI Investigation Report (your analysis):
-              Write this to /tmp/investigation_note.md then post it. Use this EXACT
-              markdown template — do NOT simplify or skip sections:
+              Write this to /tmp/investigation_note.html then post it. Use this EXACT
+              HTML structure — do NOT simplify or skip sections:
 
-                # AI Investigation: [CLIENT] [WHAT IS AFFECTED] [WHAT IS WRONG]
-
-                ---
-
-                ## 📋 Ticket Breakdown
-
-                [Your Phase 1 re-explanation paragraph — plain language, 4-5 sentences]
-
-                ---
-
-                ## 🔬 Code Investigation
-
-                **Module:** [affected module name]
-
-                **🏷️ Verdict:** [Code bug / Config/data issue / Works as designed / Feature request / Uncertain]
-
-                ### 🔍 What I Found
-                [2-3 sentence summary of what the code does in this area]
-
-                ### 🎯 Most Likely Cause
-                [Your best guess, with confidence level]
-
-                ### 📂 Where to Look
-                - `file/path.py:LINE` — why it matters
-                - `another/file.py:LINE` — why it matters
-
-                ### 🔧 Suggested Next Steps
-                1. [concrete action]
-                2. [concrete action]
-
-                ### ❓ Questions That Would Help
-                - [specific question]
+                <h1>AI Investigation: [CLIENT] [WHAT IS AFFECTED] [WHAT IS WRONG]</h1>
+                <hr>
+                <h2>📋 Ticket Breakdown</h2>
+                <p>[Your Phase 1 re-explanation — plain language, 4-5 sentences]</p>
+                <hr>
+                <h2>🔬 Code Investigation</h2>
+                <p><strong>Module:</strong> [affected module name]</p>
+                <p><strong>🏷️ Verdict:</strong> [Code bug / Config/data issue / Works as designed / Feature request / Uncertain]</p>
+                <h3>🔍 What I Found</h3>
+                <p>[2-3 sentence summary]</p>
+                <h3>🎯 Most Likely Cause</h3>
+                <p>[Your best guess, with confidence level]</p>
+                <h3>📂 Where to Look</h3>
+                <ul>
+                <li><code>file/path.py:LINE</code> — why it matters</li>
+                <li><code>another/file.py:LINE</code> — why it matters</li>
+                </ul>
+                <h3>🔧 Suggested Next Steps</h3>
+                <ol>
+                <li>[concrete action]</li>
+                <li>[concrete action]</li>
+                </ol>
+                <h3>❓ Questions That Would Help</h3>
+                <ul>
+                <li>[specific question]</li>
+                </ul>
 
             Post BOTH notes via Bash (post Note 1 first, then Note 2):
               curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
                 -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
                 -H "Content-Type: application/json" \
-                -d "$(jq -n --rawfile body /tmp/ticket_content.md \
-                  '{body: $body, body_format: "markdown", internal: true}')"
+                -d "$(jq -n --rawfile body /tmp/ticket_content.html \
+                  '{body: $body, body_format: "html", internal: true}')"
               curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
                 -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
                 -H "Content-Type: application/json" \
-                -d "$(jq -n --rawfile body /tmp/investigation_note.md \
-                  '{body: $body, body_format: "markdown", internal: true}')"
+                -d "$(jq -n --rawfile body /tmp/investigation_note.html \
+                  '{body: $body, body_format: "html", internal: true}')"
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
@@ -211,73 +221,73 @@ jobs:
               - TIGERLANE_API_URL, TIGERLANE_SERVICE_TOKEN and TIGERLANE_CARD_ID are set as
                 env vars — do not print their values.
 
-            CRITICAL — Screenshot uploads and formatting:
+            IMPORTANT: The verdict note MUST be posted as HTML (body_format: "html"),
+            NOT markdown. Tigerlane's markdown API only renders emphasis and lists.
+
+            CRITICAL — Screenshot uploads:
 
             After the walk, you MUST upload each screenshot as an attachment BEFORE
-            building the verdict markdown. For each screenshot file:
+            building the verdict HTML. For each screenshot file:
 
               UPLOAD_RESPONSE=$(curl -s -X POST \
                 "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/attachments/" \
                 -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
                 -F "file=@/path/to/step1-screenshot.png")
 
-            Extract the download URL from the response JSON. Then embed the image in
-            the verdict markdown as: ![Step 1 — description](download_url)
+            Extract the download URL from the JSON response (look for a "url" or
+            "download_url" field). Then embed the image in the verdict HTML as:
+            <img src="download_url" alt="Step 1 description" />
 
-            The verdict note MUST use this format with proper tigerlane markdown:
+            The verdict note MUST use this EXACT HTML structure:
 
-              # 🔴 HOTFIX reproduction: REPRODUCED
-              (or ✅ NOT_REPRODUCED, or ⚠️ BLOCKED)
+              <h1>🔴 HOTFIX reproduction: REPRODUCED</h1>
+              (use ✅ NOT_REPRODUCED or ⚠️ BLOCKED as appropriate)
 
-              ## 📋 Test Steps
-              1. Step one
-              2. Step two
-              3. Step three
+              <h2>📋 Test Steps</h2>
+              <ol>
+              <li>Step one description</li>
+              <li>Step two description</li>
+              <li>Step three description</li>
+              </ol>
 
-              ## 🔗 Test Data
-              - Quotation ABC-123 — https://...
-              - Product: Extended
+              <h2>🔗 Test Data</h2>
+              <ul>
+              <li>Quotation ABC-123 — <a href="https://...">link</a></li>
+              <li>Product: Extended</li>
+              </ul>
 
-              ## 🔍 Step Evidence
+              <h2>🔍 Step Evidence</h2>
 
-              <details><summary>Step 1 — Open the quotation</summary>
-
-              ![Step 1 screenshot](uploaded_url)
-
-              Landed on the page via deep link.
-
+              <details><summary><strong>Step 1 — Open the quotation</strong></summary>
+              <p><img src="uploaded_url" alt="Step 1 screenshot" /></p>
+              <p>Landed on the page via deep link.</p>
               </details>
 
-              <details><summary>Step 2 — Change configuration</summary>
-
-              ![Step 2 screenshot](uploaded_url)
-
-              Changed the setting as described.
-
+              <details><summary><strong>Step 2 — Change configuration</strong></summary>
+              <p><img src="uploaded_url" alt="Step 2 screenshot" /></p>
+              <p>Changed the setting as described.</p>
               </details>
 
-              <details><summary>Step 3 — Observed result (REPRODUCED)</summary>
-
-              ![Step 3 screenshot](uploaded_url)
-
-              **DOM assertion:** `disabled = false, opacity = 0.5`
-
-              Bug reproduces exactly as reported.
-
+              <details><summary><strong>Step 3 — Observed result (REPRODUCED)</strong></summary>
+              <p><img src="uploaded_url" alt="Step 3 screenshot" /></p>
+              <p><strong>DOM assertion:</strong> <code>disabled = false, opacity = 0.5</code></p>
+              <p>Bug reproduces exactly as reported.</p>
               </details>
 
-              ## 📝 Notes
-              - Any out-of-scope observations
+              <h2>📝 Notes</h2>
+              <ul>
+              <li>Any out-of-scope observations</li>
+              </ul>
 
-            Each step section MUST be inside a `<details><summary>` expand block.
-            Each step MUST have its screenshot uploaded and embedded as an image.
+            Each step section MUST be inside a <details><summary> expand block.
+            Each step MUST have its screenshot uploaded and embedded as <img>.
 
-            Write the final markdown to /tmp/verdict.md then post:
+            Write the final HTML to /tmp/verdict.html then post:
               curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
                 -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
                 -H "Content-Type: application/json" \
-                -d "$(jq -n --rawfile body /tmp/verdict.md \
-                  '{body: $body, body_format: "markdown", internal: true}')"
+                -d "$(jq -n --rawfile body /tmp/verdict.html \
+                  '{body: $body, body_format: "html", internal: true}')"
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
