@@ -1,6 +1,6 @@
 ---
 name: bug-repro
-description: Reproduce a bug reported on a tigerlane card on a deployed environment and post a verdict as an internal note on the source tigerlane card. Reads the card end-to-end (description + all comments + linked PR + attachments) to extract or synthesise Steps to Reproduce, walks them in a browser (or against an API), records a video walkthrough, and posts a REPRODUCED/NOT_REPRODUCED/BLOCKED verdict with screenshots and evidence. For I2G tickets, uses a dedicated I2go testing report format. Use this skill whenever the user invokes /bug-repro with a tigerlane card key, mentions reproducing or verifying a bug, or the workflow chains it after ticket-detective. Runs both locally and in GitHub Actions (headless).
+description: Reproduce a bug reported on a tigerlane card on a deployed environment and post a verdict as an internal note on the source tigerlane card. Reads the card end-to-end (description + all comments + linked PR + attachments) to extract or synthesise Steps to Reproduce, walks them in a browser (or against an API), and posts a REPRODUCED/NOT_REPRODUCED/BLOCKED verdict with screenshots and evidence. For I2G tickets, uses a dedicated I2go testing report format. Use this skill whenever the user invokes /bug-repro with a tigerlane card key, mentions reproducing or verifying a bug, or the workflow chains it after ticket-detective. Runs both locally and in GitHub Actions (headless).
 ---
 
 # /bug-repro — Bug Reproduction Verification
@@ -62,11 +62,6 @@ prints which, as its `artifact dirs` row — read it rather than assuming.
   REPRODUCED and NOT_REPRODUCED verdicts that would otherwise post.
 - `--api` / `--browser` — force the mode instead of inferring it from the
   ticket. Use when Step 0a is ambiguous and the user has told you which.
-- `--no-video` — skip the video walkthrough. Recording is ON by default for
-  both boards; use this when the ticket is trivial, the environment is
-  bandwidth-constrained, or you already know the ticket only wants the
-  screenshots.
-
 Strip all flags before parsing card keys — they are not cards.
 
 ### GitHub Actions mode (non-interactive)
@@ -90,8 +85,8 @@ The skill detects CI via the `CI` or `GITHUB_ACTIONS` env var. In that mode:
 - `agent-browser` is installed by the workflow (`npm install -g agent-browser`)
   before the skill runs; the gate skips the install prompt in CI.
 - The artifact root is `${GITHUB_WORKSPACE}/tasks/{TICKET_ID}/repro/`. The
-  workflow's upload-artifact step must include this path so screenshots +
-  videos come off the runner.
+  workflow's upload-artifact step must include this path so screenshots
+  come off the runner.
 - The advisory `PreToolUse` hook does not fire in CI (the runner does not
   invoke it); the workflow guarantees the gate runs by wiring it as the
   first step of the Claude prompt.
@@ -403,63 +398,6 @@ agent-browser snapshot -i
 agent-browser click @e10
 ```
 
-### Record the walk (default ON)
-
-Unless the user passed `--no-video`, record the entire walk as a WebM. One
-video per ticket that captures the full journey, from the first `open` to
-the final observation. Devs prefer this over "N videos, one per step" — the
-scrub bar is the point.
-
-Start recording **before** the first `agent-browser open`, and stop it
-**after** the final observation capture. Use a try/finally-shaped structure
-so a walk that errors out still stops and saves the video rather than
-leaving it dangling.
-
-```bash
-VIDEO={ARTIFACT_ROOT}/{TICKET_ID}/repro/walk.webm
-agent-browser record start "$VIDEO"
-# --- walk happens here: set viewport, open, snapshot, click, capture ---
-agent-browser record stop
-```
-
-If anything fails between `record start` and `record stop`, call
-`record stop` in the error handler before you re-raise. A half-written
-WebM is fine; a never-stopped recording is not — the file will be zero-byte
-or unreadable.
-
-After stopping, add the video to `report.json → videos` as an entry:
-
-```json
-"videos": [
-  {"path": "/abs/{TICKET_ID}/repro/walk.webm",
-   "title": "UAT walk-through"}
-]
-```
-
-The poster:
-- Uploads each video as a tigerlane attachment via `tigerlane:attach_file`
-  (MCP) or `POST /attachments/` (REST), and references it by download URL
-  in the markdown note body.
-- If a file exceeds `--max-video-mb` (default 10 MB), tries to re-encode
-  with `ffmpeg` (VP9, ~1 Mbps, scaled to 1280 wide, audio dropped —
-  agent-browser doesn't record audio anyway). If the compressed file is
-  still too large, the video is dropped and a warning is appended to the
-  note's Notes section with the local path so a human can hand-upload if
-  they want to.
-- Renders the video at the top of the walkthrough section:
-  - **Default format**: a `Video walkthrough` heading placed
-    after `TEST DATA`, before the per-step evidence expands.
-  - **I2go format**: at the top of the `Detailed steps walkthrough` inner
-    expand, before the per-step sections.
-
-Pass `--no-video` on the invocation to skip recording entirely — the walk
-still captures per-step screenshots (that policy is unchanged).
-
-Recording is opt-out, not opt-in, because the small default cost (a few MB
-of WebM per ticket) is worth the huge win to a dev picking up the ticket:
-they can watch the exact sequence you walked before scrutinising the DOM
-assertions.
-
 ### Browser discipline
 
 Same rules as `/jira-test`. Each one corresponds to a way a real run has
@@ -646,10 +584,6 @@ Build `{ARTIFACT_ROOT}/{TICKET_ID}/repro/report.json`:
     "Quotation UQE-2026-000431 — https://dmbp.demo.tigersuite.io/quotations/UQE-2026-000431",
     "Seed product config: European Extended"
   ],
-  "videos": [
-    {"path": "/abs/.../walk.webm",
-     "title": "UAT walk-through — Standard EU trip type"}
-  ],
   "remarks": "Bug also reproduces on Extended EU — regression sibling worth flagging.",
   "sections": [
     {
@@ -732,15 +666,6 @@ REPRODUCED`. The I2G format renders its own headline and does not use
   Almost never needed; the poster auto-detects from the card key. Useful when
   a copy of an I2G ticket lives on a different board and you want the same
   layout.
-- **`videos`** *(list of objects, optional)* — WebM recordings of the walk.
-  Each entry: `{"path": "<absolute-path>", "title": "<optional caption>"}`.
-  The poster uploads each one via tigerlane attachments, compresses via
-  `ffmpeg` if it exceeds `--max-video-mb` (default 10), and references it
-  inline by download URL in the markdown body.
-  Oversized files that can't be compressed enough are dropped with a Notes
-  warning naming the local path. Typically just one entry per ticket (the
-  whole-walk video); more if you had to restart mid-walk.
-
 ### Removed from the posted note
 
 The renderer no longer emits these, even when present in `report.json`:
@@ -931,7 +856,7 @@ above, the Step wins.
 | No way to read the card | Stop. Everything depends on the card content. |
 | No repro steps in description, comments, or attachments | Stop and ask. Do not invent steps. |
 | Comments contradict the description | Prefer the most recent contradiction; say so in chat and in the report's `notes`. |
-| Video attachment | Read the filename, use as journey-shape context, do not try to decode. Note in the report that a video was attached and not read. |
+| Video attachment on ticket | Read the filename, use as journey-shape context, do not try to decode. Note in the report that a video was attached and not read. |
 | Not a git repository (`WARN`) | Not a failure — artifacts fall back to `~/.claude/jira-test`. Pass `--repo <path>` if the code lives elsewhere. |
 | No Postman key, api/both mode | Blocking. Offer `--setup-postman` and continue the same run once stored. |
 | npm missing, api mode | Blocking. Do not hand-roll HTTP. |
