@@ -1,6 +1,6 @@
 ---
 name: bug-repro
-description: Reproduce a Jira bug on a deployed environment and post a dev-facing test-case comment back to the ticket. Reads the ticket end-to-end (description + all comments + linked PR + attachments) to extract or synthesise Steps to Reproduce, walks them in a browser (or against an API), records a video walkthrough, and posts a REPRODUCED/NOT_REPRODUCED/BLOCKED verdict with screenshots and evidence. For I2G tickets, uses a dedicated I2go testing report format. Use this skill whenever the user invokes /bug-repro with a Jira key, mentions reproducing or verifying a bug, or the workflow chains it after ticket-detective creates an APS ticket. Runs both locally and in GitHub Actions (headless).
+description: Reproduce a bug reported on a tigerlane card on a deployed environment and post a verdict as an internal note on the source tigerlane card. Reads the card end-to-end (description + all comments + linked PR + attachments) to extract or synthesise Steps to Reproduce, walks them in a browser (or against an API), records a video walkthrough, and posts a REPRODUCED/NOT_REPRODUCED/BLOCKED verdict with screenshots and evidence. For I2G tickets, uses a dedicated I2go testing report format. Use this skill whenever the user invokes /bug-repro with a tigerlane card key, mentions reproducing or verifying a bug, or the workflow chains it after ticket-detective. Runs both locally and in GitHub Actions (headless).
 ---
 
 # /bug-repro — Bug Reproduction Verification
@@ -9,25 +9,26 @@ description: Reproduce a Jira bug on a deployed environment and post a dev-facin
 
 Given a bug ticket, this skill answers **one question**: does the bug still
 happen when someone walks the reproduction steps on a deployed environment? It
-leaves a dev-facing comment on the ticket with the exact test case walked,
-expected vs observed behaviour, and screenshots at each step.
+leaves a dev-facing **internal note on the source tigerlane card** with the
+exact test case walked, expected vs observed behaviour, and screenshots at
+each step.
 
-This is a fork of `/jira-test`. The preflight, browser, capture, Jira REST and
+This is a fork of `/jira-test`. The preflight, browser, capture, and
 Postman machinery are all identical — only the reporting orientation changes.
 Where `/jira-test` asks *"did each acceptance criterion pass?"*, this asks
 *"does the bug reproduce?"*.
 
-**Input:** One or more ticket / card IDs, space-separated. Either shape works:
-- **Jira keys** (default): `TS-78` or `TS-78 TS-80 TS-82` — read via Atlassian MCP / `jira` CLI, posted back to Jira.
-- **Tigerlane keys**: pass `--source tigerlane` and a tigerlane card key like `TSD-1234` — read via the `tigerlane` MCP (`get_card`, `get_comments`) or via REST with `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN`, and post the verdict back to the same card as an internal note. If a key's prefix belongs to both boards, `--source` is the tiebreaker.
+**Input:** One or more tigerlane card keys, space-separated. Example:
+`SNAC-95` or `SNAC-95 SNAC-96 TSD-1234`. Read via the tigerlane MCP
+(`get_card`) or via REST with `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN`.
 
-The Steps 1–4 flow (extract → walk → capture → report) is source-agnostic. Only the *read the ticket* and *post the comment* endpoints differ by source; the poster picks the right one from `--source`.
+The Steps 1–4 flow (extract → walk → capture → report) is source-agnostic.
+Only the *read the card* and *post the verdict* endpoints are tigerlane-specific.
 
-**Output:** Per ticket — a Jira comment with a REPRODUCED / NOT_REPRODUCED /
-BLOCKED verdict, the numbered test case that was walked, expected vs observed
-behaviour, and one per-step section with details and screenshots inside
-collapsible `expand` blocks. Plus local artifacts under
-`{ARTIFACT_ROOT}/{TICKET_ID}/repro/`.
+**Output:** Per card — an **internal note** on the tigerlane card with a
+REPRODUCED / NOT_REPRODUCED / BLOCKED verdict, the numbered test case that
+was walked, and one per-step section with details and screenshots. Plus local
+artifacts under `{ARTIFACT_ROOT}/{TICKET_ID}/repro/`.
 
 `{ARTIFACT_ROOT}` is `{MAIN_REPO}/tasks` when `/bug-repro` runs inside a git
 clone, and `~/.claude/jira-test` when it does not — reuses the `/jira-test`
@@ -36,21 +37,18 @@ prints which, as its `artifact dirs` row — read it rather than assuming.
 
 **Requires — what is non-negotiable depends on the mode** (see Step 0a):
 
-1. **A way to read Jira** — the Atlassian MCP connector or the `jira` CLI.
-   Always required: without the ticket there is nothing to reproduce.
+1. **A way to read the tigerlane card** — the tigerlane MCP connector or
+   REST with `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN`.
+   Always required: without the card there is nothing to reproduce.
 2. **A driveable browser** for `browser` and `both` modes, `agent-browser` for
    preference. Fetching HTML does not execute the app, so there is no
    substitute. Not needed in `api` mode.
 3. **A Postman API key** for `api` and `both` modes. Opt-in per machine; the
    gate blocks only when the ticket actually needs it.
-4. **Working Jira REST credentials** whenever a screenshot has to be attached.
-   The MCP connector has no attachment-upload tool, so a browser run without
-   them yields a report stripped of its evidence. An api-only report has no
-   attachments — its evidence is text — so there the gate only warns and you may
-   post through the MCP instead.
-
-Jira **Cloud** only; the comment format uses ADF, which Server/Data Center does
-not have.
+4. **Tigerlane write access** to post the verdict as an internal note and
+   upload screenshots as attachments. In interactive mode, the tigerlane MCP
+   handles this. In CI, `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN` are
+   required.
 
 **Flags:**
 - `--env <name>` — environment to reproduce against. Default is prefix-driven:
@@ -69,14 +67,14 @@ not have.
   bandwidth-constrained, or you already know the ticket only wants the
   screenshots.
 
-Strip all flags before parsing ticket IDs — they are not tickets.
+Strip all flags before parsing card keys — they are not cards.
 
 ### GitHub Actions mode (non-interactive)
 
 The skill detects CI via the `CI` or `GITHUB_ACTIONS` env var. In that mode:
 
 - The scripts skip every interactive credential setup path (`--install-agent-browser`,
-  `--setup-jira-rest`, `--setup-env-auth`, `--setup-postman`, Bitwarden lookups)
+  `--setup-env-auth`, `--setup-postman`, Bitwarden lookups)
   and exit with a clear error naming the env var to set instead.
 - `local_form.serve()` refuses to open a browser form; a missing credential
   is a hard failure, not a prompt.
@@ -84,7 +82,7 @@ The skill detects CI via the `CI` or `GITHUB_ACTIONS` env var. In that mode:
 
     | Purpose | Env var |
     |---|---|
-    | Jira REST | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
+    | Tigerlane API (read card + post verdict) | `TIGERLANE_API_URL`, `TIGERLANE_SERVICE_TOKEN` |
     | Nacora UAT login | `NACORA_UAT_USER`, `NACORA_UAT_PASS` |
     | Nacora HOTFIX login | `NACORA_HOTFIX_USER`, `NACORA_HOTFIX_PASS` |
     | Postman (if API mode) | `POSTMAN_API_KEY` |
@@ -148,9 +146,8 @@ created up front.
 Brief each subagent with: the ticket's Steps to Reproduce (extracted per Step
 1), the resolved base URL, its session name, the Browser discipline rules
 below, the Step 3 guidance on capturing evidence at each step, and an
-instruction to return a `report.json` (shape in Step 4) rather than posting to
-Jira itself. The main thread does all Jira posting so verdicts are reviewed in
-one place.
+instruction to return a `report.json` (shape in Step 4) rather than posting
+itself. The main thread does all posting so verdicts are reviewed in one place.
 
 A ticket that cannot be reproduced from (no steps in the ticket, journey
 blocked) stops on its own; the others continue.
@@ -180,9 +177,8 @@ config file if missing, and adds both `tasks/` and `.claude/jira-test.yml` to
 Before the gate, because the gate needs to know what this ticket requires — the
 checks differ per mode.
 
-Fetch the ticket first (readers: Atlassian MCP `getJiraIssue` or `jira issue
-view {TICKET_ID} --raw --comments 20`), then classify it and run the gate with
-`--mode`.
+Fetch the card first via tigerlane (see Step 1 for how to read), then classify
+it and run the gate with `--mode`.
 
 | Mode | When | What it does |
 |---|---|---|
@@ -222,9 +218,8 @@ python3 "${GITHUB_WORKSPACE:-.}/.claude/skills/bug-repro/scripts/jira_test_prefl
 ```
 
 The preflight script is shared with `/jira-test` — same environment, same
-browser, same Jira REST credentials, same Postman key. No fork was necessary
-because none of those checks depend on whether you are testing an acceptance
-criterion or reproducing a bug.
+browser, same Postman key. No fork was necessary because none of those checks
+depend on whether you are testing an acceptance criterion or reproducing a bug.
 
 `--mode` defaults to `browser`. Pass it explicitly whenever the ticket is not
 a plain browser walk, or the gate will check the wrong things.
@@ -241,7 +236,7 @@ A `PreToolUse` hook (`hooks/bug_repro_preflight.sh`) fires when this skill is
 invoked and reminds you to run the gate. It is advisory. The gate is not, and
 the skill does not depend on the hook being installed.
 
-For the full set of gate rows (browser install, Jira REST setup, Postman key,
+For the full set of gate rows (browser install, Postman key,
 host confirmation, environment login), see the equivalent section of
 `/jira-test`'s command doc — the behaviour is identical. Reproduced here would
 be two implementations drifting apart.
@@ -252,20 +247,16 @@ This is the central difference from `/jira-test`. Read the **whole** ticket —
 description, every comment, and every attachment — because a bug ticket's real
 repro instructions are often scattered across all three.
 
-### Source: tigerlane
+### Reading the tigerlane card
 
-When `--source tigerlane` is set (or the batch is entirely tigerlane keys), read the card via one of:
+Read the card via one of:
 
-- **Tigerlane MCP** (interactive sessions): `tigerlane:find_cards { query: "TSD-1234" }` (or `key`-filtered) to resolve the card id, then `tigerlane:get_card { card_id }` — that single call returns fields, **all comments**, checklists, attachments (metadata) and recent history. Use `tigerlane:get_card_images { card_id }` to actually read image content (pasted screenshots, diagrams). Prefer this in normal Claude Code / Claude.ai runs.
-- **REST fallback** (CI or when the MCP is not connected): `GET {TIGERLANE_API_URL}/cards/?key=TSD-1234` to resolve the id, then `GET /cards/<id>/` (comments are embedded). Auth is `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
+- **Tigerlane MCP** (interactive sessions): `tigerlane:find_cards { search: "SNAC-95" }` to resolve the card id, then `tigerlane:get_card { card_id }` — that single call returns fields, **all comments**, checklists, attachments (metadata) and recent history. Use `tigerlane:get_card_images { card_id }` to actually read image content (pasted screenshots, diagrams). Prefer this in normal Claude Code / Claude.ai runs.
+- **REST fallback** (CI or when the MCP is not connected): `GET {TIGERLANE_API_URL}/cards/?key=SNAC-95` to resolve the id, then `GET /cards/<id>/` (comments are embedded). Auth is `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
 
-Everything downstream (synthesis, plan.md, walking, capturing) is identical to a Jira ticket. Only the source of the description + comments changes.
-
-**Posting the verdict.** In Step 4 the verdict is posted **back to the same tigerlane card as an internal note** (staff-only), not to Jira. Use `tigerlane:manage_comment { action: "post", card_id, body, body_format: "markdown", internal: true }` when the MCP is connected, or `POST {TIGERLANE_API_URL}/cards/<id>/comments/` with `{ "body": "...", "internal": true }` in CI. Screenshots and inline images upload via `tigerlane:attach_file` (MCP) or `POST /attachments/` (REST) and are then referenced by their download URL in the comment body. The renderer produces the same headline + per-step expands + evidence; tigerlane accepts markdown directly (`body_format: "markdown"`), so no ADF conversion is needed.
-
-The safety refusals still apply: `NOT_REPRODUCED` over a `REPRODUCED` section is refused, `BLOCKED` needs `--confirm-blocked`.
-
-### Source: jira (default)
+Everything downstream (synthesis, plan.md, walking, capturing) is the same
+regardless of how the card was read. Only the source of the description +
+comments changes.
 
 ### Pick the extraction mode from the ticket prefix
 
@@ -326,7 +317,7 @@ Only stop if the ticket has *no* description, *no* comments with substance,
 *no* PR, *no* attachments — i.e. genuinely nothing to reason from. That is
 different from "the description doesn't have a numbered list".
 
-### APS-* and other tickets — lightweight extraction
+### Other tickets — lightweight extraction
 
 Follow the historical flow. Description is authoritative, comments are
 supplements, attachments are context.
@@ -353,19 +344,19 @@ supplements, attachments are context.
 3. **Attachments.** As per the table below.
 
 **If nothing across description, comments, and attachments constitutes usable
-repro steps** on an APS-style ticket, stop and ask:
+repro steps**, stop and ask:
 
 > "{TICKET_ID} has no reproduction steps I can extract from the description,
 > comments, or attachments. Tell me what steps to walk, or I'll skip it."
 
-Do not invent steps on an APS ticket. On an I2G ticket, do not stop and ask —
+Do not invent steps on a non-I2G ticket. On an I2G ticket, do not stop and ask —
 synthesise from whatever you have.
 
-### Attachment handling (both modes)
+### Attachment handling
 
-Downloading attachments needs Jira REST credentials — without them you get
-the filename list but not the files, so say so rather than assuming there
-were none.
+Attachments on tigerlane cards are listed by `get_card` (metadata only). To
+read screenshot content, use `get_card_images`. In CI, attachments downloaded
+by `fetch_tigerlane_card.py` land under `tmp/tickets/<CARD-KEY>-attachments/`.
 
 | Attachment | Use it for |
 |---|---|
@@ -379,7 +370,7 @@ were none.
 Extract into `{ARTIFACT_ROOT}/{TICKET_ID}/repro/plan.md`:
 
 - **Steps to reproduce** — the ordered list you will actually walk. For I2G
-  tickets, this is your synthesised version. For APS, verbatim where
+  tickets, this is your synthesised version. For others, verbatim where
   possible. If any step required a judgement call, record what you decided
   and why.
 - **Journey hints** — deep-link routes, product configuration, seed data
@@ -395,8 +386,8 @@ Extract into `{ARTIFACT_ROOT}/{TICKET_ID}/repro/plan.md`:
   notes` so it lands in the ticket too.
 
 Expected/observed behaviour used to live here; they are no longer rendered
-in the posted comment (see Step 4). You may still record them locally in
-plan.md if it helps you frame the walk, but they do not go on the ticket.
+in the posted note (see Step 4). You may still record them locally in
+plan.md if it helps you frame the walk, but they do not go on the card.
 
 ## Step 2: Walk the reproduction
 
@@ -446,15 +437,17 @@ After stopping, add the video to `report.json → videos` as an entry:
 ```
 
 The poster:
-- Uploads each video the same way it uploads screenshots (Jira Cloud media).
-- If a file exceeds `--max-video-mb` (default 10 MB, matches Jira Cloud's
-  default attachment cap), tries to re-encode with `ffmpeg` (VP9, ~1 Mbps,
-  scaled to 1280 wide, audio dropped — agent-browser doesn't record audio
-  anyway). If the compressed file is still too large, the video is dropped
-  and a warning is appended to the comment's Notes section with the local
-  path so a human can hand-upload if they want to.
+- Uploads each video as a tigerlane attachment via `tigerlane:attach_file`
+  (MCP) or `POST /attachments/` (REST), and references it by download URL
+  in the markdown note body.
+- If a file exceeds `--max-video-mb` (default 10 MB), tries to re-encode
+  with `ffmpeg` (VP9, ~1 Mbps, scaled to 1280 wide, audio dropped —
+  agent-browser doesn't record audio anyway). If the compressed file is
+  still too large, the video is dropped and a warning is appended to the
+  note's Notes section with the local path so a human can hand-upload if
+  they want to.
 - Renders the video at the top of the walkthrough section:
-  - **Default format**: a `Video walkthrough` heading + media node placed
+  - **Default format**: a `Video walkthrough` heading placed
     after `TEST DATA`, before the per-step evidence expands.
   - **I2go format**: at the top of the `Detailed steps walkthrough` inner
     expand, before the per-step sections.
@@ -596,7 +589,7 @@ off `postman_run.json_body(call)` rather than substring-matching the body.
 Every time you use a concrete deep link, quotation ID, policy number, seed
 record, uploaded file, or product config to reach the state the walk needs,
 add it to `report.json → test_data`. That list becomes the `TEST DATA`
-section of the posted comment — a bulleted list of exactly what a reader
+section of the posted note — a bulleted list of exactly what a reader
 would need to retrace your walk.
 
 Preferred formats:
@@ -607,7 +600,7 @@ Preferred formats:
 
 If nothing worth linking was used (e.g. the walk was entirely against a
 landing page), leave `test_data` empty or omit it — the section drops from
-the comment rather than rendering with an empty bullet.
+the note rather than rendering with an empty bullet.
 
 Build the section with `postman_run.to_section(result, "Step N")`, but
 override the section status to `REPRODUCED` or `NOT_REPRODUCED` based on what
@@ -716,7 +709,7 @@ observation step is `REPRODUCED` or `NOT_REPRODUCED`.
 
 **Always set `env_label`** to the environment you reproduced against. In the
 default format the headline reads `UAT reproduction: REPRODUCED`, which is
-legible in a ticket feed. Omit it and it falls back to `Reproduction check:
+legible in a card feed. Omit it and it falls back to `Reproduction check:
 REPRODUCED`. The I2G format renders its own headline and does not use
 `env_label`.
 
@@ -725,7 +718,7 @@ REPRODUCED`. The I2G format renders its own headline and does not use
 - **`test_data`** *(list of strings, optional)* — what you actually used
   during the walk: deep-link URLs, quotation / policy IDs, seed data
   references, uploaded test files. Each entry is one bullet in the posted
-  comment's `TEST DATA` section. Omit or leave empty and the section is
+  note's `TEST DATA` section. Omit or leave empty and the section is
   dropped. Preferred entry shape: `"Label — URL"` for links, plain string
   for IDs / values.
 - **`remarks`** *(string, optional, I2G format only)* — a single-line flag
@@ -736,18 +729,19 @@ REPRODUCED`. The I2G format renders its own headline and does not use
   the line at all. Kept out of the default format entirely.
 - **`board_format`** *(string, optional, override)* — force a specific
   format regardless of ticket prefix. Values: `"i2g"` or `"default"`.
-  Almost never needed; the poster auto-detects from `--issue`. Useful when
+  Almost never needed; the poster auto-detects from the card key. Useful when
   a copy of an I2G ticket lives on a different board and you want the same
   layout.
 - **`videos`** *(list of objects, optional)* — WebM recordings of the walk.
   Each entry: `{"path": "<absolute-path>", "title": "<optional caption>"}`.
-  The poster uploads each one, compresses via `ffmpeg` if it exceeds
-  `--max-video-mb` (default 10), and renders inline as a media node.
+  The poster uploads each one via tigerlane attachments, compresses via
+  `ffmpeg` if it exceeds `--max-video-mb` (default 10), and references it
+  inline by download URL in the markdown body.
   Oversized files that can't be compressed enough are dropped with a Notes
   warning naming the local path. Typically just one entry per ticket (the
   whole-walk video); more if you had to restart mid-walk.
 
-### Removed from the posted comment
+### Removed from the posted note
 
 The renderer no longer emits these, even when present in `report.json`:
 
@@ -758,18 +752,18 @@ The renderer no longer emits these, even when present in `report.json`:
 
 They remain **valid keys** in `report.json` so agents can still record them
 locally for the audit trail; the poster just doesn't render them. You can
-omit them altogether without losing anything on the ticket.
+omit them altogether without losing anything on the card.
 
 ### Two output formats — auto-selected from the ticket prefix
 
-The poster picks the format from `--issue`:
+The poster picks the format from the card key:
 
 - **`I2G-*`** → I2go testing report format (see below).
 - **anything else** → default report format.
 
 Override with `board_format` in `report.json` if you need to force one.
 
-#### Default format (APS-* and anything not I2G)
+#### Default format (non-I2G)
 
 ```
 {ENV_LABEL} reproduction: {VERDICT}      ← headline with glyph
@@ -794,7 +788,7 @@ Headline glyphs are unchanged: 🔴 REPRODUCED, ✅ NOT_REPRODUCED, ⚠️ BLOCK
 I2GO-TESTING-REPORT                       ← H2, bold + underlined
 
 TEST RESULT : PASS ✅ | FAIL ❌ | BLOCKED ⚠️
-CC :                                       ← always blank; you fill in Jira
+CC :                                       ← always blank
 Remarks : <one line>                       ← rendered only if agent flagged something
 
 ▼ TEST STEPS & CASES                      ← outer collapsible
@@ -827,7 +821,7 @@ format.
 
 ### Do not post a root cause
 
-**A reproduction comment reports what was observed, not why the bug happens.**
+**A reproduction note reports what was observed, not why the bug happens.**
 State the symptom, the evidence, and how it was checked. Leave out the
 diagnosis: the file or line at fault, the offending value, the mechanism, and
 the suggested fix.
@@ -844,72 +838,66 @@ Bad: "The `opacity-50` class is applied by `TripTypeGuard.tsx:88` on
 `autoSelected && !isEditable` — should be `!autoSelected && !isEditable`."
 
 If the mechanism is worth keeping, put it in a `root_cause` field on the
-section — the script reads that for nobody, it stays in `report.json` only.
+section — it stays in `report.json` only.
 Say in chat that you have a diagnosis and offer it there, where it costs
 nothing.
 
-**Post the report.** The gate has already validated Jira REST credentials, so:
+**Post the verdict as an internal note on the tigerlane card.**
 
-```bash
-python3 "${GITHUB_WORKSPACE:-.}/.claude/skills/bug-repro/scripts/bug_repro_comment.py" \
-  --issue {TICKET_ID} \
-  --report {ARTIFACT_ROOT}/{TICKET_ID}/repro/report.json
-```
+Render the report as markdown (using the format selected above) and post it:
 
-The comment renderer is a fork of `jira_test_comment.py` — same attachment /
-UUID machinery, same ADF shape, but oriented around bug reproduction. It:
+- **Interactive (MCP available):**
 
-- Uploads each screenshot under a content-addressed name.
-- Renders the top of the comment as: verdict headline → environment/login →
-  "Test case used" (numbered) → Expected → Observed → per-step sections.
-- Refuses `NOT_REPRODUCED` if any section is marked `REPRODUCED` — a
-  "cannot reproduce" headline over an observed-bug section reads as a pass
-  to anyone who does not expand it.
-- Refuses `BLOCKED` without `--confirm-blocked` — a BLOCKED comment asks the
-  dev to unstick something (env down, login broken, screen no longer
-  exists), so a human should read the draft first.
+  1. Upload each screenshot via `tigerlane:attach_file { card_id: <card_id>, file_path: "<path>" }`.
+     Each upload returns a download URL.
+  2. Build the markdown body, embedding screenshot URLs as `![title](download_url)`.
+  3. Post: `tigerlane:manage_comment { action: "post", card_id: <card_id>, body: "<markdown>", body_format: "markdown", internal: true }`
 
-Add `--dry-run` to print the ADF without uploading anything — worth doing
+- **CI (REST fallback):**
+
+  1. Upload each screenshot: `POST {TIGERLANE_API_URL}/cards/<card_id>/attachments/` with multipart form data. Auth: `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
+  2. Build the markdown body with the returned download URLs.
+  3. Post: `POST {TIGERLANE_API_URL}/cards/<card_id>/comments/` with `{ "body": "<markdown>", "body_format": "markdown", "internal": true }`. Auth: `Authorization: Bearer $TIGERLANE_SERVICE_TOKEN`.
+
+tigerlane accepts markdown directly (`body_format: "markdown"`), so no ADF
+conversion is needed.
+
+The safety refusals still apply:
+- Refuses `NOT_REPRODUCED` if any section is marked `REPRODUCED`.
+- Refuses `BLOCKED` without `--confirm-blocked`.
+
+Add `--dry-run` to print the markdown without posting — worth doing
 once when a report has many screenshots.
-
-**The api-only exception:** an api-only report with no screenshots needs no
-attachment upload, so if the gate warned that Jira REST credentials are
-missing you may post the ADF through the Atlassian MCP `addCommentToJiraIssue`
-instead. Build the same shape the script would.
-
-If the poster exits complaining about credentials, the token has been revoked
-since the gate ran — re-run `--setup-jira-rest`. The report and screenshots
-are on disk, so nothing needs re-walking.
 
 **Posting policy:**
 
 - **REPRODUCED → auto-post.** The dev needs to know the bug is still there.
 - **NOT_REPRODUCED → auto-post.** The dev needs to see the steps that walked
   clean, so they can push back if the steps were wrong or the environment was
-  stale. Better to post the "cannot reproduce" comment with the exact steps
+  stale. Better to post the "cannot reproduce" note with the exact steps
   used than to keep it in chat where it does not survive the session.
 - **BLOCKED → show the draft first** (`--dry-run`) and get a go-ahead, then
   post with `--confirm-blocked`. A BLOCKED verdict is an ask for someone else
   to unstick things.
 - **`--draft` → never auto-post**, including REPRODUCED and NOT_REPRODUCED.
 
-**Do not transition the ticket's status.** This skill leaves a comment and
-nothing else. If the user wants a status change, they will ask.
+**Do not transition the card's status.** This skill leaves an internal note
+and nothing else. If the user wants a status change, they will ask.
 
 **Writing the report:** state the verdict plainly and lead with it. Give the
 evidence, not adjectives — `disabled = false` beats "looks fine now". Keep
 out-of-scope observations in `notes`, clearly marked as unrelated, so they
 don't read as part of the verdict. Report the observed behaviour, not its
 cause — see "Do not post a root cause" above. Never add AI or tooling
-attribution to the comment.
+attribution to the note.
 
 ## Artifacts
 
 ```
 {ARTIFACT_ROOT}/{TICKET_ID}/repro/
 ├── plan.md            # extracted steps, expected/observed, journey (Step 1)
-├── report.json        # structured result fed to the posting script
-└── step*.png          # screenshots attached to the ticket (browser modes only)
+├── report.json        # structured result fed to the posting logic
+└── step*.png          # screenshots attached to the card (browser modes only)
 ```
 
 `{ARTIFACT_ROOT}` is `{MAIN_REPO}/tasks` inside a git clone and
@@ -923,9 +911,10 @@ outside one — same file `/jira-test` uses. Keys: `browser_tool`,
 `confirmed_hosts`. Never edit by hand; the gate writes through
 `--set-browser-tool` / `--set-env-url`.
 
-No secret is among these artifacts. The Jira token, the Postman API key and
-any environment login live in the OS keyring, not in any file this skill
-writes. Environment credentials are keyed by `{env}@{host}`.
+No secret is among these artifacts. The tigerlane service token, the Postman
+API key and any environment login live in the OS keyring or environment
+variables, not in any file this skill writes. Environment credentials are
+keyed by `{env}@{host}`.
 
 ## Error Handling
 
@@ -938,8 +927,8 @@ above, the Step wins.
 | Gate exits 1 (`UNRESOLVED`) | Settle each row against your own tool list. Never treat it as a pass. |
 | No browser tooling | Offer to install `agent-browser`, run `--install-agent-browser` on approval. Never substitute `curl`/WebFetch. |
 | Install declined | Use a browser MCP if one is connected, else stop. Say which. |
-| No Jira REST credentials | Blocking whenever a screenshot is involved; run `--setup-jira-rest`. |
-| No way to read the ticket | Stop. Everything depends on the ticket content. |
+| No tigerlane credentials | Blocking for posting the verdict. In interactive mode, the MCP handles auth. In CI, `TIGERLANE_API_URL` + `TIGERLANE_SERVICE_TOKEN` must be set. |
+| No way to read the card | Stop. Everything depends on the card content. |
 | No repro steps in description, comments, or attachments | Stop and ask. Do not invent steps. |
 | Comments contradict the description | Prefer the most recent contradiction; say so in chat and in the report's `notes`. |
 | Video attachment | Read the filename, use as journey-shape context, do not try to decode. Note in the report that a video was attached and not read. |
@@ -962,12 +951,9 @@ have, and put the missing captures in `notes`, naming which step has no
 image and why. A verdict backed by DOM facts and no screenshot is honest;
 one that quietly omits both is not.
 
-**Jira post fails** — `report.json` and the screenshots are still on disk,
-so report the error and the paths and it can be retried without re-walking
-anything. The poster deletes its own half-finished seed comment. If it
-prints `WARNING: could not delete the unfinished seed comment`, that one is
-still on the ticket holding raw `!file.png!` markup and needs deleting by
-hand.
+**Tigerlane post fails** — `report.json` and the screenshots are still on
+disk, so report the error and the paths and it can be retried without
+re-walking anything.
 
 ## What Comes Next
 
