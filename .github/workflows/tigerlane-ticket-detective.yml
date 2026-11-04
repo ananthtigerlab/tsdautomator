@@ -70,11 +70,6 @@ jobs:
           chmod +x scripts/fetch_ticket_pdf.sh scripts/fetch_tigerlane_card.py
           chmod +x .claude/skills/bug-repro/scripts/*.py
 
-      - name: Install ffmpeg (video compression fallback for /bug-repro)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
       - name: Set up Node for agent-browser
         uses: actions/setup-node@v4
         with:
@@ -98,7 +93,11 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
           prompt: |
-            /ticket-detective tmp/tickets/${{ steps.fetch_card.outputs.card_key }}.json
+            You are running the ticket-detective skill. FIRST, read the skill definition
+            at .claude/skills/ticket-detective/SKILL.md — it contains the full three-phase
+            workflow and the exact internal note template you MUST follow.
+
+            Input: tmp/tickets/${{ steps.fetch_card.outputs.card_key }}.json
 
             Environment notes (GitHub Actions, non-interactive, single turn-block):
 
@@ -114,9 +113,12 @@ jobs:
             - The product codebase is checked out at ./InSurance — investigate there for Phase 2.
             - Do NOT use the Task/Agent tool or spawn any background/async subagent.
             - Jira is NOT used. For Phase 3, post the full investigation as an internal
-              note on the source tigerlane card. Do this via Bash:
+              note on the source tigerlane card using the EXACT template from the SKILL.md
+              (with emoji headers, all sections: What I Found, Most Likely Cause, Where to
+              Look, Verdict, Suggested Next Steps, Questions That Would Help). Do this via Bash:
                 1. Write the full investigation write-up (Phase 1 + Phase 2 combined) as
-                   markdown to /tmp/investigation_note.md
+                   markdown to /tmp/investigation_note.md — use the exact internal note
+                   template from the SKILL.md Phase 3 section.
                 2. Post it as an internal note on the source card:
                    curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
                      -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
