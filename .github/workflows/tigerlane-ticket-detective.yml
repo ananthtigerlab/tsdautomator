@@ -93,9 +93,8 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
           prompt: |
-            You are running the ticket-detective skill. FIRST, read the skill definition
-            at .claude/skills/ticket-detective/SKILL.md — it contains the full three-phase
-            workflow and the exact internal note template you MUST follow.
+            You are running the ticket-detective skill. FIRST, read the full skill
+            definition at .claude/skills/ticket-detective/SKILL.md for all three phases.
 
             Input: tmp/tickets/${{ steps.fetch_card.outputs.card_key }}.json
 
@@ -112,21 +111,71 @@ jobs:
               context. Read the JSON with Bash+jq or Read — it is plain text.
             - The product codebase is checked out at ./InSurance — investigate there for Phase 2.
             - Do NOT use the Task/Agent tool or spawn any background/async subagent.
-            - Jira is NOT used. For Phase 3, post the full investigation as an internal
-              note on the source tigerlane card using the EXACT template from the SKILL.md
-              (with emoji headers, all sections: What I Found, Most Likely Cause, Where to
-              Look, Verdict, Suggested Next Steps, Questions That Would Help). Do this via Bash:
-                1. Write the full investigation write-up (Phase 1 + Phase 2 combined) as
-                   markdown to /tmp/investigation_note.md — use the exact internal note
-                   template from the SKILL.md Phase 3 section.
-                2. Post it as an internal note on the source card:
-                   curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
-                     -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
-                     -H "Content-Type: application/json" \
-                     -d "$(jq -n --rawfile body /tmp/investigation_note.md \
-                       '{body: $body, body_format: "markdown", internal: true}')"
-              TIGERLANE_API_URL, TIGERLANE_SERVICE_TOKEN and TIGERLANE_CARD_ID are already
+            - TIGERLANE_API_URL, TIGERLANE_SERVICE_TOKEN and TIGERLANE_CARD_ID are already
               set as environment variables — do not print their values.
+
+            POST TWO internal notes (not one) on the source tigerlane card:
+
+            NOTE 1 — Bug Ticket Content (the original ticket reformatted):
+              Write this to /tmp/ticket_content.md then post it. This note contains the
+              FULL content of the support ticket so engineers can read it without leaving
+              tigerlane. Include:
+              - The card title
+              - The full description (cleaned up, formatted as readable markdown)
+              - All relevant comments (chronological, with author and date)
+              - Any attachment references
+              - Priority, labels, ticket type if present
+              Format it under a heading like:
+                # 🎫 Bug Ticket: [CARD-KEY] — [title]
+
+            NOTE 2 — AI Investigation Report (your analysis):
+              Write this to /tmp/investigation_note.md then post it. Use this EXACT
+              markdown template — do NOT simplify or skip sections:
+
+                # AI Investigation: [CLIENT] [WHAT IS AFFECTED] [WHAT IS WRONG]
+
+                ---
+
+                ## 📋 Ticket Breakdown
+
+                [Your Phase 1 re-explanation paragraph — plain language, 4-5 sentences]
+
+                ---
+
+                ## 🔬 Code Investigation
+
+                **Module:** [affected module name]
+
+                **🏷️ Verdict:** [Code bug / Config/data issue / Works as designed / Feature request / Uncertain]
+
+                ### 🔍 What I Found
+                [2-3 sentence summary of what the code does in this area]
+
+                ### 🎯 Most Likely Cause
+                [Your best guess, with confidence level]
+
+                ### 📂 Where to Look
+                - `file/path.py:LINE` — why it matters
+                - `another/file.py:LINE` — why it matters
+
+                ### 🔧 Suggested Next Steps
+                1. [concrete action]
+                2. [concrete action]
+
+                ### ❓ Questions That Would Help
+                - [specific question]
+
+            Post BOTH notes via Bash (post Note 1 first, then Note 2):
+              curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
+                -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "$(jq -n --rawfile body /tmp/ticket_content.md \
+                  '{body: $body, body_format: "markdown", internal: true}')"
+              curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
+                -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "$(jq -n --rawfile body /tmp/investigation_note.md \
+                  '{body: $body, body_format: "markdown", internal: true}')"
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
@@ -149,22 +198,86 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           show_full_output: true
           prompt: |
-            Invoke /bug-repro against the source tigerlane card:
+            You are running the bug-repro skill. FIRST, read the full skill definition
+            at .claude/skills/bug-repro/SKILL.md for the complete workflow.
 
-              /bug-repro ${{ github.event.client_payload.cardKey }}
+            Target card: ${{ github.event.client_payload.cardKey }}
 
             CI conventions:
               - Default environment is HOTFIX.
               - Auto-detect CI via CI env var → read credentials from env vars, not keyring.
               - Do NOT use Task/Agent or interactive setup subcommands.
-              - Post the verdict as an internal note on the source tigerlane card
-                (card id: ${TIGERLANE_CARD_ID}). Use REST:
-                  curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
-                    -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
-                    -H "Content-Type: application/json" \
-                    -d "$(jq -n --rawfile body /tmp/verdict.md \
-                      '{body: $body, body_format: "markdown", internal: true}')"
               - Post the verdict even on NOT_REPRODUCED.
+              - TIGERLANE_API_URL, TIGERLANE_SERVICE_TOKEN and TIGERLANE_CARD_ID are set as
+                env vars — do not print their values.
+
+            CRITICAL — Screenshot uploads and formatting:
+
+            After the walk, you MUST upload each screenshot as an attachment BEFORE
+            building the verdict markdown. For each screenshot file:
+
+              UPLOAD_RESPONSE=$(curl -s -X POST \
+                "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/attachments/" \
+                -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
+                -F "file=@/path/to/step1-screenshot.png")
+
+            Extract the download URL from the response JSON. Then embed the image in
+            the verdict markdown as: ![Step 1 — description](download_url)
+
+            The verdict note MUST use this format with proper tigerlane markdown:
+
+              # 🔴 HOTFIX reproduction: REPRODUCED
+              (or ✅ NOT_REPRODUCED, or ⚠️ BLOCKED)
+
+              ## 📋 Test Steps
+              1. Step one
+              2. Step two
+              3. Step three
+
+              ## 🔗 Test Data
+              - Quotation ABC-123 — https://...
+              - Product: Extended
+
+              ## 🔍 Step Evidence
+
+              <details><summary>Step 1 — Open the quotation</summary>
+
+              ![Step 1 screenshot](uploaded_url)
+
+              Landed on the page via deep link.
+
+              </details>
+
+              <details><summary>Step 2 — Change configuration</summary>
+
+              ![Step 2 screenshot](uploaded_url)
+
+              Changed the setting as described.
+
+              </details>
+
+              <details><summary>Step 3 — Observed result (REPRODUCED)</summary>
+
+              ![Step 3 screenshot](uploaded_url)
+
+              **DOM assertion:** `disabled = false, opacity = 0.5`
+
+              Bug reproduces exactly as reported.
+
+              </details>
+
+              ## 📝 Notes
+              - Any out-of-scope observations
+
+            Each step section MUST be inside a `<details><summary>` expand block.
+            Each step MUST have its screenshot uploaded and embedded as an image.
+
+            Write the final markdown to /tmp/verdict.md then post:
+              curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
+                -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
+                -H "Content-Type: application/json" \
+                -d "$(jq -n --rawfile body /tmp/verdict.md \
+                  '{body: $body, body_format: "markdown", internal: true}')"
           claude_args: |
             --allowedTools "Read,Write,Grep,Glob,Bash"
             --disallowedTools "Task"
