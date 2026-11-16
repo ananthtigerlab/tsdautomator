@@ -208,6 +208,20 @@ jobs:
             --disallowedTools "Task"
             --max-turns 200
 
+      - name: 'Notify: pipeline failed'
+        if: failure()
+        env:
+          TIGERLANE_API_URL: ${{ secrets.TIGERLANE_API_URL }}
+          TIGERLANE_SERVICE_TOKEN: ${{ secrets.TIGERLANE_SERVICE_TOKEN }}
+          TIGERLANE_CARD_ID: ${{ github.event.client_payload.cardId }}
+        run: |
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          curl -s -X POST "${TIGERLANE_API_URL}/cards/${TIGERLANE_CARD_ID}/comments/" \
+            -H "Authorization: Bearer ${TIGERLANE_SERVICE_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg url "$RUN_URL" \
+              '{body: "<p><strong>⚠️ AI Agent pipeline failed</strong></p><p>The automated investigation did not complete for this card.</p><p><a href=\"\($url)\">View the run log</a> for details.</p>", internal: true}')"
+
       - name: Upload run artifacts
         if: always()
         uses: actions/upload-artifact@v4
